@@ -1,16 +1,18 @@
 // The "Brick set" workspace: turns what is on the mat into a set of studded bricks with instructions.
 import { booklet, looseNote, tally } from './core/booklet.js';
 import { brickArea, sizeLabel } from './brickicons.js';
-import { layoutPlates } from './core/bricks.js';
+import { layoutPlates, FIT_LEVELS } from './core/bricks.js';
 import { colorName } from './core/paint.js';
 import { makeZip } from './core/zip.js';
 import { writeSTL } from './core/stl.js';
 
 const $ = (id) => document.getElementById(id);
-const FITS = { snug: 0.06, normal: 0, easy: -0.08 };
+const FIT_NAMES = ['1 dot, loosest', '2 dots, loose', '3 dots, standard', '4 dots, snug', '5 dots, tight', '6 dots, tightest'];
+// The fit that suits someone's printer rarely changes, so it is remembered in this browser.
+const savedFit = () => { try { const n = +localStorage.getItem('brick-fit'); return n >= 1 && n <= FIT_LEVELS.length ? n : 3; } catch { return 3; } };
 
 export function createBrickset({ viewport, el, targets, payload, nameOf, signature, ask, working, toast, changed, download, slug, addSolid, printer }) {
-  const state = { studs: 28, scheme: 'model', hollow: true, fit: 'normal', byColor: true, view: 'built', set: null, from: '', name: '', layer: 0, timer: 0 };
+  const state = { studs: 28, scheme: 'model', hollow: true, fit: savedFit(), byColor: true, view: 'built', set: null, from: '', name: '', layer: 0, timer: 0 };
   const cm = (mm) => (mm / 10).toLocaleString('en', { maximumFractionDigits: 0 });
   const stamp = () => JSON.stringify([signature(), state.studs, state.scheme, state.hollow]);
   const stopPlay = () => { clearInterval(state.timer); state.timer = 0; $('brick-play').textContent = 'Watch it build'; };
@@ -51,21 +53,21 @@ export function createBrickset({ viewport, el, targets, payload, nameOf, signatu
   async function printPlates() {
     const list = plates(); if (!list) return toast(laid.why, true); stopPlay();
     const r = await working('Laying out the plates…', async () => {
-      const parts = await ask('brickParts', { sizes: sizes(), fit: FITS[state.fit] }), files = [];
+      const parts = await ask('brickParts', { sizes: sizes(), fit: FIT_LEVELS[state.fit - 1] }), files = [];
       for (const [i, p] of list.entries()) { files.push({ name: plateFile(p, i, list.length), data: writeSTL(p.items.map((it) => ({ ...parts[it.size], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, it.x, it.y, 0, 1] })), `${state.name} plate ${i + 1}`) }); $('busy-text').textContent = `Laying out plate ${i + 1} of ${list.length}…`; await new Promise((ok) => setTimeout(ok, 0)); }
       return files;
     }); if (!r) return;
     if (r.length === 1) return download(r[0].data, `${slug(state.name)}-${r[0].name}`);
-    const about = ['Print each plate once. Every brick is already lying flat, studs up. No supports needed.', '', ...list.map((p, i) => `${plateFile(p, i, list.length)}   ${plateColor(p)}: ${plateTally(p)}`), '', 'Print one small plate first and try two bricks together. If they are too loose or too tight, change "Brick fit" and download again.'].join('\r\n');
+    const about = ['Print each plate once. Every brick is already lying flat, studs up. No supports needed.', '', ...list.map((p, i) => `${plateFile(p, i, list.length)}   ${plateColor(p)}: ${plateTally(p)}`), '', 'Print one small plate first and try two bricks together. If they are too loose or too tight, print the fit test from the Brick set tab, change "Brick fit" to match, and download again.'].join('\r\n');
     download(makeZip([...r, { name: 'PLATES.txt', data: about }]), `${slug(state.name)}-print-plates.zip`);
   }
   const plateTally = (p) => { const m = new Map(); for (const it of p.items) m.set(it.size, (m.get(it.size) ?? 0) + 1); return [...m].map(([k, c]) => `${c} of ${k}`).join(', '); };
   const sizes = () => [...new Set(state.set.parts.map((p) => p.size))];
   const total = (size) => state.set.parts.filter((p) => p.size === size).reduce((n, p) => n + p.count, 0);
-  async function onePart(size) { const r = await working('Making the brick…', () => ask('brickParts', { sizes: [size], fit: FITS[state.fit] })); if (r) download(writeSTL(r[size], `brick ${size}`), `brick-${size}.stl`); }
+  async function onePart(size) { const r = await working('Making the brick…', () => ask('brickParts', { sizes: [size], fit: FIT_LEVELS[state.fit - 1] })); if (r) download(writeSTL(r[size], `brick ${size}`), `brick-${size}.stl`); }
   async function everything() {
-    stopPlay(); const r = await working('Packing the set…', async () => { const parts = await ask('brickParts', { sizes: sizes(), fit: FITS[state.fit] }); return { parts, html: instructions() }; }); if (!r) return; show();
-    const files = [{ name: 'instructions.html', data: r.html }, { name: 'parts-list.csv', data: partsTable() }, { name: 'READ ME FIRST.txt', data: ['Print each file in the bricks folder as many times as its name says (your slicer can make copies).', 'Or use "All bricks on plates" on the site: it lays every brick flat for your printer, ready to go.', 'Print them studs up, without supports, 0.2 mm layers or finer.', 'Print two bricks first and try them together. If they are too loose or too tight, change "Brick fit" and download again.', 'parts-list.csv says how many of each size to print in each color.', '', 'Small parts: not for young children.', 'LEGO is a trademark of the LEGO Group, which does not sponsor or endorse this set.'].join('\r\n') },
+    stopPlay(); const r = await working('Packing the set…', async () => { const parts = await ask('brickParts', { sizes: sizes(), fit: FIT_LEVELS[state.fit - 1] }); return { parts, html: instructions() }; }); if (!r) return; show();
+    const files = [{ name: 'instructions.html', data: r.html }, { name: 'parts-list.csv', data: partsTable() }, { name: 'READ ME FIRST.txt', data: ['Print each file in the bricks folder as many times as its name says (your slicer can make copies).', 'Or use "All bricks on plates" on the site: it lays every brick flat for your printer, ready to go.', 'Print them studs up, without supports, 0.2 mm layers or finer.', 'Print two bricks first and try them together. If they are too loose or too tight, print the fit test from the Brick set tab, change "Brick fit" to match, and download again.', 'parts-list.csv says how many of each size to print in each color.', '', 'Small parts: not for young children.', 'LEGO is a trademark of the LEGO Group, which does not sponsor or endorse this set.'].join('\r\n') },
       ...sizes().map((s) => ({ name: `bricks/brick-${s}-print-${total(s)}.stl`, data: writeSTL(r.parts[s], `brick ${s}`) }))];
     download(makeZip(files), `${slug(state.name)}-brick-set.zip`);
   }
@@ -103,7 +105,9 @@ export function createBrickset({ viewport, el, targets, payload, nameOf, signatu
   }
 
   $('brick-studs').oninput = (e) => { state.studs = +e.target.value; $('brick-studs-text').textContent = `${state.studs} studs, about ${cm(state.studs * 8)} cm`; }; $('brick-studs').onchange = render;
-  $('brick-scheme').onchange = (e) => { state.scheme = e.target.value; render(); }; $('brick-hollow').onchange = (e) => { state.hollow = e.target.checked; render(); }; $('brick-fit').onchange = (e) => { state.fit = e.target.value; };
+  $('brick-scheme').onchange = (e) => { state.scheme = e.target.value; render(); }; $('brick-hollow').onchange = (e) => { state.hollow = e.target.checked; render(); }; $('brick-fit').onchange = (e) => { state.fit = +e.target.value; try { localStorage.setItem('brick-fit', state.fit); } catch { /* private window: just for this visit */ } };
+  FIT_NAMES.forEach((name, i) => $('brick-fit').append(el('option', { value: i + 1, textContent: name })));
+  $('brick-fittest').onclick = async () => { const r = await working('Making the fit test…', () => ask('shape', { kind: 'fittest', params: {} })); if (!r) return; download(writeSTL(r.mesh, 'brick fit test'), 'brick-fit-test.stl'); toast('Print it at full size, then try bricks with the same number of dots together.'); };
   for (const [k, label] of printer.list) $('brick-printer').append(el('option', { value: k, textContent: label }));
   $('brick-printer').onchange = (e) => { printer.choose(e.target.value); changed(); if (state.view === 'flat') viewport.view('iso'); };
   ['x', 'y', 'z'].forEach((a, i) => { $(`brick-bed-${a}`).onchange = (e) => { const v = parseFloat(e.target.value); if (v >= 50 && v <= 2000) printer.resize(i, v); else toast('Printer sizes must be between 50 and 2000 mm.', true); changed(); if (state.view === 'flat') viewport.view('iso'); }; });

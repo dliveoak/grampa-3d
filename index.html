@@ -128,8 +128,9 @@
     <section><h2>Bricks</h2>
       <label>Colors <select id="brick-scheme"><option value="model">Full color, where the model has it</option><option value="one">One color per object</option><option value="rainbow">Rainbow stripes</option></select></label>
       <label class="check"><input type="checkbox" id="brick-hollow" checked> Leave the inside hollow</label>
-      <label>Brick fit when printed <select id="brick-fit"><option value="snug">Snug</option><option value="normal">Normal</option><option value="easy">Easy</option></select></label>
-      <p class="hint">Standard 8 mm stud spacing. Print two bricks first to test the fit.</p></section>
+      <label>Brick fit when printed <select id="brick-fit"></select></label>
+      <p class="hint">Not sure? Print the fit test once, find the bricks that click together best, and pick their number of dots here.</p>
+      <button id="brick-fittest">Download the fit test (.stl)</button></section>
     <section><h2>Your printer</h2>
       <label>Printer <select id="brick-printer"></select></label>
       <div class="three"><label>Width<input type="number" id="brick-bed-x" min="60" max="2000"></label><label>Depth<input type="number" id="brick-bed-y" min="60" max="2000"></label><label>Height<input type="number" id="brick-bed-z" min="50" max="2000"></label></div>

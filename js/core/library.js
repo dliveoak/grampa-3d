@@ -3,6 +3,7 @@ import { RC_PARAMS, buildRCBody } from './rcbody.js';
 import { FALCON_PARAMS, buildFalcon } from './falcon.js';
 import { FIGURES, buildFigure } from './figurines.js';
 import { PAINT } from './paint.js';
+import { fitTest } from './bricks.js';
 
 const COLORS = { gnome: '#d9583b', astronaut: '#f2ede1', dinosaur: '#8bbf4d', robot: '#a9b4bd', rocket: '#e2572f', cat: '#e8a14b', bear: '#b98552', owl: '#c79a63', elephant: '#9fb0c4', octopus: '#c77dba', duck: '#f5cf3f', snowman: '#f4f6f7', dragon: '#d2402f', unicorn: '#f3e9f2', castle: '#b9c0c6', ship: '#a8693f', train: '#3f8f56', ufo: '#9bb8d9' };
 
@@ -16,3 +17,5 @@ for (const [kind, label, height, group = 'Figurines'] of FIGURES)
     return buildFigure(wasm, kind, p);
   } };
 for (const kind of Object.keys(MODELS)) MODELS[kind].paint = PAINT[kind];
+// Not a model to cut up but a test print, so it is made of separate parts at a fixed size.
+MODELS.fittest = { label: 'Brick fit test', group: 'Test prints', note: 'Find your best brick fit', color: '#f3c12c', params: {}, parts: true, build: fitTest, about: 'Print it at full size. Dots on the side show the tightness, 1 loosest to 6 tightest. Try bricks with the same dots together, then pick that number under Brick fit on the Brick set tab.' };

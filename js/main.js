@@ -359,7 +359,8 @@ function renderProps(list) {
   kids.push(el('h2', { textContent: 'Properties' }), el('label', {}, 'Name', nameBox));
   if (!o.watertight) kids.push(el('p', { className: 'warn', textContent: 'The surface has gaps, so this model cannot be split or combined. Repair it in your slicer or CAD program and open it again.' }));
   const defs = (MODELS[o.kind] ?? SHAPES[o.kind])?.params;
-  if (defs && o.params) {
+  if (MODELS[o.kind]?.about) kids.push(el('p', { className: 'stale', textContent: MODELS[o.kind].about }));
+  if (defs && o.params && Object.keys(defs).length) {
     const nums = Object.entries(defs).filter(([, d]) => typeof d[1] === 'number');
     kids.push(el('h3', { textContent: 'Shape (mm)' }), el('div', { className: 'pair' }, ...nums.map(([k, d]) => numberField(d[0], o.params[k], (v) => setParam(o, k, v), { min: d[2] ?? 0.5, max: 5000 }))));
     for (const [k, d] of Object.entries(defs)) if (typeof d[1] === 'boolean') { const c = el('input', { type: 'checkbox', checked: o.params[k] }); c.onchange = () => setParam(o, k, c.checked); kids.push(el('label', { className: 'check' }, c, d[0])); }

@@ -5,7 +5,7 @@ import { MODELS } from './core/library.js';
 import { importSTL, writeSTL, parseSTL, weld } from './core/stl.js';
 import { splitModel, packPlates, bodies, cavityMap } from './core/splitter.js';
 import { carve, tidyStroke, sliceRegion, mirrorLoop, viewFrame, areaOf } from './core/carve.js';
-import { brickify, brickPart, brickSolid, layoutPlates } from './core/bricks.js';
+import { brickify, brickPart, brickSolid, layoutPlates, fitTest, FIT_LEVELS, TEST_ROW, THIN, TALL } from './core/bricks.js';
 import { booklet, looseNote } from './core/booklet.js';
 import { FRAMES, colorName } from './core/paint.js';
 import { buildFigure, FIGURES } from './core/figurines.js';
@@ -101,7 +101,9 @@ for (const t of [3, 4, 6, 10, 60]) run(`flat pegs ${t}`, () => { const r = check
 run('flat pins', () => { const r = checkSplit('Flat 4 mm plate, loose pins', wasm.Manifold.cube([300, 120, 4], true), { bed: [180, 180, 180], joint: 'dowel' }); check('pins are flat', r.pins.every((p) => p.width > p.dia * 2)); });
 run('flat box', () => { const r = checkSplit('Hollow box with 4 mm walls, pegs', wasm.Manifold.cube([300, 120, 80], true).subtract(wasm.Manifold.cube([292, 112, 72], true)), { bed: [180, 180, 180], joint: 'peg' }); check('tongues on all four walls', r.steps[0].flat >= 6); });
 run('flat rc', () => { const r = checkSplit('RC body, pegs', buildRCBody(wasm), { bed: [180, 180, 180], joint: 'peg' }); check('every seam has at least two pegs', r.steps.every((s) => s.type === 'peg' && s.count >= 2)); });
-for (const [kind, m] of Object.entries(MODELS)) run(`model ${kind}`, () => {
+// Test prints are sets of loose parts, not models to split.
+const WHOLE = Object.entries(MODELS).filter(([, m]) => !m.parts);
+for (const [kind, m] of WHOLE) run(`model ${kind}`, () => {
   const p = Object.fromEntries(Object.entries(m.params).map(([k, d]) => [k, d[1]])), s = m.build(wasm, p), b = s.boundingBox();
   check(`${m.label} is one solid standing on the mat`, bodies(wasm, s).length === 1 && near(b.min[2], 0, 0.01));
   const r = checkSplit(m.label, s, { bed: [180, 180, 180] });
@@ -227,7 +229,7 @@ function checkSet(name, set) {
   check(`${name}: parts list adds up`, set.parts.reduce((n, p) => n + p.count, 0) === set.bricks.length);
 }
 const plainSet = (solid, options, color = '#c8281e') => { const m = toMesh(solid); return brickify([{ positions: m.positions, tris: m.tris, colorAt: () => color }], options); };
-run('bricks: every model', () => { for (const [kind, m] of Object.entries(MODELS)) {
+run('bricks: every model', () => { for (const [kind, m] of WHOLE) {
   const p = defaultsOf(m), mesh = toMesh(m.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: m.paint(p) }], { studs: 28 }); kernel.cleanup();
   checkSet(m.label, set); if (kind !== 'dinosaur') check(`${m.label}: has its colors`, set.colors.length >= 3 && set.colors.every((c) => /^#[0-9a-f]{6}$/.test(c)), `${set.colors.length}`);
 } });
@@ -253,7 +255,21 @@ run('bricks: printed parts clip together', () => {
     check(`${size} stacks with a light grip`, press(b) < 1.2 * w * d && nudge(b) > press(b) + 0.05, `${press(b).toFixed(2)} mm³, nudged ${nudge(b).toFixed(2)}`);
     check(`${size} sits beside its neighbour`, b.translate(w * 8, 0, 0).intersect(b).volume() < 1e-6);
   }
-  const grip = (fit) => { const b = brickPart(wasm, '2x4', fit); return b.translate(0, 0, 9.6).intersect(b).volume(); }; check('snug grips more than normal, easy less', grip(0.06) > grip(0) && grip(0) >= grip(-0.08), [0.06, 0, -0.08].map((f) => grip(f).toFixed(2)).join(' > '));
+  const grip = (fit) => { const b = brickPart(wasm, '2x4', fit); return b.translate(0, 0, 9.6).intersect(b).volume(); }; check('higher levels grip harder', grip(0.15) > grip(0.1) && grip(0.1) > grip(0.05) && grip(0.05) > grip(0) && grip(0) >= grip(-0.1), FIT_LEVELS.map((f) => grip(f).toFixed(2)).join(' < '));
+});
+run('bricks: fit test', () => {
+  const all = fitTest(wasm), box = all.boundingBox(), parts = bodies(wasm, all), size = [0, 1].map((i) => box.max[i] - box.min[i]);
+  check('36 separate parts, flat on the bed', parts.length === FIT_LEVELS.length * TEST_ROW.length && parts.length === 36 && parts.every((b) => near(b.boundingBox().min[2], 0, 1e-4)), `${(all.volume() / 1000).toFixed(0)} cm³`);
+  check('fits a small printer', size.every((v) => v <= 135), size.map((v) => v.toFixed(0)).join(' × ') + ' mm');
+  const boxes = parts.map((b) => b.boundingBox()); let gap = Infinity; boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => { gap = Math.min(gap, Math.max(...[0, 1].map((k) => Math.max(a.min[k] - b.max[k], b.min[k] - a.max[k])))); })); check('parts are well apart', gap > 2.5, `${gap.toFixed(2)} mm`);
+  for (const [name, tall] of [['full height', TALL], ['thin', THIN]]) {
+    // How hard same-dot bricks press on each other must rise with every dot, for every size.
+    for (const s of ['1x2', '2x2', '2x4']) { const press = FIT_LEVELS.map((f, i) => { const b = brickPart(wasm, s, f, { tall, dots: i + 1 }); return b.translate(0, 0, tall).intersect(b).volume(); }); check(`${name} ${s}: 1 to 6 dots goes from loose to tight`, press[0] < 1e-3 && press[2] < 0.3 && press.slice(3).every((v, i) => v > press[i + 2] + 1e-3), press.map((v) => v.toFixed(2)).join(', ')); }
+    const plain = brickPart(wasm, '1x2', 0, { tall }).volume(), dot = Math.PI * 0.64 * 0.6; check(`${name}: the dots can be counted`, [1, 6].every((n) => near(plain - brickPart(wasm, '1x2', 0, { tall, dots: n }).volume(), n * dot, n * 0.04)));
+  }
+  const thick = brickPart(wasm, '2x4', 0), thin = brickPart(wasm, '2x4', 0, { tall: THIN }); check('thin and full bricks clip onto each other', near(thin.boundingBox().max[2], 5, 0.01) && thin.translate(0, 0, TALL).intersect(thick).volume() < 0.3 && thick.translate(0, 0, THIN).intersect(thin).volume() < 0.3 && bodies(wasm, thin).length === 1);
+  const back = importSTL(kernel, writeSTL(toMesh(all))); check('the STL re-opens watertight with all its parts', back.watertight && bodies(wasm, back.solid).length === 36);
+  check('dots match the Brick fit setting', FIT_LEVELS.length === 6 && FIT_LEVELS[2] === 0);
 });
 run('bricks: print plates', () => {
   const p = defaultsOf(MODELS.robot), mesh = toMesh(MODELS.robot.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: MODELS.robot.paint(p) }], { studs: 28 }); kernel.cleanup();
