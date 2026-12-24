@@ -7,7 +7,7 @@ Features to add to Grampa 3D, in the order to build them. Each phase ends with s
 | Phase | What you get | Size |
 |---|---|---|
 | 1 | Text and pictures (**built**) | L |
-| 2 | Robot kit hole patterns and more screw sizes | L |
+| 2 | Robot kit hole patterns and more screw sizes (**built**) | L |
 | 3 | Fit tests for holes, shafts and nuts | S |
 | 4 | Parts generator and motor mounts | L |
 | 5 | Pocketing, size check, weight and cost | M |
@@ -32,13 +32,14 @@ Put words, team numbers, logos and drawings on any model, or print them on their
 - **Left for later.** Lettering as a separate part, for printing in two colors.
 - **Done when** a team number goes on the RC car door and hood, raised and cut in, stays one solid, and still splits for printing.
 
-## 2. Robot kit hole patterns and more screw sizes
+## 2. Robot kit hole patterns and more screw sizes (built)
 
-- **Screw table.** One list used everywhere: M3 and M4 (FTC), #10-32 and 1/4-20 (FRC), then M5 and #8-32, each with loose and close holes, head recess, nut pocket and heat-set insert hole. The M4 joint in `js/core/bolts.js` moves onto it, so split seams can use any size.
+- **Screw table.** One list used everywhere: M3 and M4 (FTC), #10-32 and 1/4-20 (FRC), then M5 and #8-32, each with a close-fit hole (plus an adjustable allowance for the printer), head recess, nut pocket and heat-set insert hole. The M4 joint in `js/core/bolts.js` moves onto it, so split seams can use any size.
 - **Single holes.** Click a face to add a hole of any size: plain, sunk head, nut pocket or insert.
 - **Hole patterns.** Click a face to lay a grid that matches a robot kit. FTC and FRC come first: goBILDA and REV for FTC, then FRC tubing and bearing holes. VEX can follow later. Choose rows and columns; holes that would break through an edge are left out.
 - **First step:** take every pitch and hole size from the makers' own drawings, and record the source beside each number.
-- **Done when** a bracket made here lines up with each kit's published drawing to within 0.1 mm.
+- **Checked:** every pattern matches its published numbers to within 0.02 mm in the finished model. Still to do: hold a print against real parts.
+- **Left for later.** goBILDA's slots (its drawing marks the pattern as patented), REV ION's splined bore, and VEX.
 
 ## 3. Fit tests for holes, shafts and nuts
 

@@ -6,6 +6,7 @@ import { importSTL } from './core/stl.js';
 import { splitModel, bodies } from './core/splitter.js';
 import { carve } from './core/carve.js';
 import { applyDecal, signOf } from './core/decal.js';
+import { drill } from './core/holes.js';
 import { brickify, brickPart, brickSolid } from './core/bricks.js';
 
 const ready = loadKernel();
@@ -46,6 +47,8 @@ const jobs = {
   // Text and pictures: on a model, or as an object of their own.
   decal: ({ wasm }, { item, ...how }) => { const { solid, notes } = applyDecal(wasm, toSolid(wasm, item.mesh, item.matrix), how); return { mesh: toMesh(solid), notes }; },
   sign: ({ wasm }, how) => { const { solid, notes } = signOf(wasm, how); return { mesh: toMesh(solid), notes }; },
+  // With how.test, only reports which holes have room.
+  holes: ({ wasm }, { item, ...how }) => { const { solid, ...rest } = drill(wasm, toSolid(wasm, item.mesh, item.matrix), how); return { ...rest, mesh: solid && toMesh(solid) }; },
   // items: [{ mesh, matrix, inverse, color, kind, params }]
   bricks: (_, { items, studs, hollow, scheme }) => {
     const move = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];

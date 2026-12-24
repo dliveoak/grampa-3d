@@ -11,6 +11,8 @@ import { FRAMES, colorName } from './core/paint.js';
 import { buildFigure, FIGURES } from './core/figurines.js';
 import { inkOf, bestLevel, traceInk, toSize } from './core/trace.js';
 import { applyDecal, signOf } from './core/decal.js';
+import { drill, screwHole, insertDepth } from './core/holes.js';
+import { SCREWS, BEARINGS, PATTERNS, lengthName } from './core/screws.js';
 import { crc32 } from './core/zip.js';
 
 // Each case is independent, so the page hands them out to several background workers at once.
@@ -273,6 +275,73 @@ function letters(text, tall) {
   const c = new OffscreenCanvas(1400, 420), g = c.getContext('2d'); g.font = '700 260px Arial, sans-serif'; g.textAlign = 'center'; g.fillText(text, 700, 320);
   return toSize(traceInk(inkOf(g.getImageData(0, 0, 1400, 420), 'solid'), 0.5, 0.25), { scale: tall / g.measureText('H').actualBoundingBoxAscent });
 }
+for (const [id, { label, thread }] of Object.entries(SCREWS)) if (id !== 'M4') run(`screw size ${label}`, () => {
+  const { Manifold } = wasm, box = (t) => Manifold.cube([300, 120, 100], true).subtract(Manifold.cube([300 - 2 * t, 120 - 2 * t, 100 - 2 * t], true));
+  const jobs = [['Hollow box, 3 mm walls', box(3), { shell: true }], ['Hollow box, 5 mm walls', box(5), { shell: true }], ['Solid 14 mm slab', Manifold.cube([300, 120, 14], true)], ['Solid 60 mm slab', Manifold.cube([300, 120, 60], true)]];
+  for (const [name, solid, how] of jobs) {
+    const { r, pieces } = checkScrews(`${name}, ${label}`, solid, { screw: id }, how);
+    check('lengths can be bought', r.screws.every((x) => SCREWS[id].lengths.includes(x.length)), r.screws.map((x) => lengthName(id, x.length)).join(', '));
+    // A bar as thick as the thread goes through both pieces, and one 1.2 mm thicker does not.
+    const bar = (x, d, k) => { const b = toSolid(wasm, x.mesh).boundingBox(), n = x.dir.findIndex((v) => Math.abs(v) > 0.99), c = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2), rot = n === 0 ? [0, 90, 0] : n === 1 ? [90, 0, 0] : [0, 0, 0]; return n < 0 ? null : Manifold.cylinder(k, d / 2, d / 2, 32, true).rotate(rot).translate(c); };
+    const grown = r.screws.map((x) => bar(x, thread + 0.3, 14)).filter(Boolean);
+    check('the holes suit the thread', grown.every((g) => pieces.every((p) => g.intersect(p).volume() < 0.05)) && r.screws.map((x) => bar(x, thread + 1.2, 14)).filter(Boolean).every((g) => pieces.some((p) => g.intersect(p).volume() > 1)), `${grown.length} checked`);
+  }
+});
+// Top of a block, or its right-hand side.
+const onTop = (z, x = 0, y = 0) => ({ point: [x, y, z], right: [1, 0, 0], up: [0, 1, 0], out: [0, 0, 1] });
+// Middle and size of every hole in a slice.
+const holesIn = (solid, z) => solid.slice(z).toPolygons().map((l) => ({ l, a: l.reduce((s, [x, y], i) => { const [u, v] = l[(i + 1) % l.length]; return s + (x * v - u * y) / 2; }, 0) })).filter((o) => o.a < 0).map(({ l, a }) => ({ x: l.reduce((s, p) => s + p[0], 0) / l.length, y: l.reduce((s, p) => s + p[1], 0) / l.length, d: Math.sqrt(-a * 4 / Math.PI) }));
+run('holes: robot kits', () => {
+  const { Manifold } = wasm, plate = Manifold.cube([260, 160, 6], true).translate(0, 0, 3), IN = 25.4;
+  const make = (id, c, r) => { const p = PATTERNS[id], holes = p.holes(c, r), out = drill(wasm, plate, { spot: onTop(6), holes }); return { holes, got: holesIn(out.solid, 3), out }; };
+  for (const id of Object.keys(PATTERNS)) {
+    const { holes, got, out } = make(id, PATTERNS[id].cols, PATTERNS[id].rows), far = holes.map((h) => Math.min(...got.map((g) => Math.hypot(g.x - h.x, g.y - h.y) + Math.abs(g.d - h.d))));
+    check(`${PATTERNS[id].label}: every hole is where it should be`, got.length === holes.length && Math.max(...far) < 0.02 && out.notes.left === 0, `${got.length} holes, worst ${Math.max(...far).toFixed(4)} mm`);
+    const gap = Math.min(...holes.flatMap((a, i) => holes.slice(i + 1).map((b) => Math.hypot(a.x - b.x, a.y - b.y) - (a.d + b.d) / 2 - 0.2))); check('at least 1 mm of plastic between holes', gap >= 0.99, `${gap.toFixed(2)} mm`);
+  }
+  // The makers' published numbers, typed in again here so a slip in the table shows up.
+  const has = (list, x, y, d) => list.some((h) => Math.hypot(h.x - x, h.y - y) < 0.05 && Math.abs(h.d - d) < 0.05);
+  const go = make('goBearing', 1, 1).got; check('goBILDA: 14 mm bearing, M4 holes on 16 and 32 mm squares', has(go, 0, 0, 14) && [8, 16].every((k) => [-k, k].every((x) => [-k, k].every((y) => has(go, x, y, 4.3)))) && [-16, 16].every((k) => has(go, k, 0, 4.3) && has(go, 0, k, 4.3)) && go.length === 21, `${go.length} holes`);
+  const g3 = make('goBearing', 3, 3).got.filter((h) => h.d > 10); check('goBILDA: bearings 24 mm apart', g3.length === 9 && [-24, 0, 24].every((x) => [-24, 0, 24].every((y) => has(g3, x, y, 14))));
+  const rev = make('revMotion', 1, 1).got; check('REV DUO: six M3 holes on a 16 mm circle around a 9 mm seat', rev.length === 7 && has(rev, 0, 0, 9) && [0, 60, 120, 180, 240, 300].every((a) => has(rev, 8 * Math.cos(a * Math.PI / 180), 8 * Math.sin(a * Math.PI / 180), 3.2)));
+  const ion = make('ionBearing', 2, 1).got; check('REV ION: columns of three #10 holes every 50.8 mm, bore midway', ion.length === 11 && [-50.8, 0, 50.8].every((x) => [-12.7, 0, 12.7].every((y) => has(ion, x, y, 4.98))) && has(ion, 25.4, 0, 28.575) && has(ion, -25.4, 0, 28.575));
+  const frc = make('frcGrid', 2, 2).got; check('FRC: #10 holes 12.7 mm apart', frc.length === 4 && [-6.35, 6.35].every((x) => [-6.35, 6.35].every((y) => has(frc, x, y, 4.98))));
+  const small = drill(wasm, Manifold.cube([40, 26, 4], true), { spot: onTop(2), holes: PATTERNS.goGrid.holes(9, 5) }); check('holes that would break an edge are left out', small.notes.cut === 15 && small.notes.left === 30 && holesIn(small.solid, 0).length === 15 && bodies(wasm, small.solid).length === 1, `${small.notes.cut} cut, ${small.notes.left} left out`);
+  const again = drill(wasm, small.solid, { spot: onTop(2, 4), holes: PATTERNS.goGrid.holes(3, 1), test: true }); check('and so are holes that run into earlier ones', again.fits.every((f) => !f) && !again.solid);
+  const t0 = performance.now(), big = drill(wasm, Manifold.cube([520, 360, 4], true), { spot: onTop(2), holes: PATTERNS.goGrid.holes(60, 40) }); check('2400 holes at once', big.notes.cut === 2400, `${Math.round(performance.now() - t0)} ms`);
+  let no = 0; for (const how of [{ holes: [] }, { holes: [{ x: 0, y: 0, d: 0 }] }, { holes: [{ x: 0, y: 0, d: 4 }], depth: 0 }, { holes: [{ x: 500, y: 0, d: 4 }] }]) try { drill(wasm, plate, { spot: onTop(6), ...how }); } catch { no++; } check('bad sizes and places are refused', no === 4);
+});
+run('holes: one at a time', () => {
+  const { Manifold } = wasm, block = Manifold.cube([40, 40, 20], true).translate(0, 0, 10);
+  for (const [id, s] of Object.entries(SCREWS)) {
+    const cut = (style, depth = 'wall') => drill(wasm, block, { spot: onTop(20), holes: [screwHole(id, style)], depth }), at = (x, z) => holesIn(x.solid, z)[0]?.d ?? 0;
+    const plain = cut('plain'), head = cut('head'), nut = cut('nut'), ins = cut('insert', insertDepth(id));
+    check(`${s.label}: the screw goes through with a little room`, at(plain, 1) > s.thread + 0.15 && at(plain, 1) < s.thread + 0.7 && near(at(plain, 1), at(plain, 19), 1e-3), `${at(plain, 10).toFixed(2)} mm`);
+    check(`${s.label}: the head sinks below the surface`, head.solid.intersect(Manifold.cylinder(s.headHigh + 0.1, s.head / 2 + 0.1, s.head / 2 + 0.1, 64).translate(0, 0, 20 - s.headHigh - 0.1)).volume() < 0.01 && at(head, 5) < s.head);
+    const hex = (across) => wasm.CrossSection.circle(across / 2 / Math.cos(Math.PI / 6), 6).rotate(30).extrude(s.nutHigh + 0.1).translate(0, 0, 20 - s.nutHigh - 0.1);
+    check(`${s.label}: the nut fits its pocket and cannot turn`, nut.solid.intersect(hex(s.nut)).volume() < 0.01 && nut.solid.intersect(hex(s.nut).rotate([0, 0, 30])).volume() > 0.5);
+    check(`${s.label}: an insert hole is blind and deep enough`, near(at(ins, 19), s.insert, 0.02) && at(ins, 20 - s.insertLong - 0.5) > 0 && at(ins, 20 - s.insertLong - 1.6) === 0, `${at(ins, 19).toFixed(2)} mm`);
+  }
+  for (const [, b] of Object.entries(BEARINGS)) { const r = drill(wasm, block, { spot: onTop(20), holes: [{ x: 0, y: 0, d: b.d }] }); check(`${b.label}: the seat is the right size`, near(holesIn(r.solid, 10)[0].d, b.d, 0.02)); }
+  // A hollow box: the first wall only, or right through.
+  const box = Manifold.cube([60, 60, 60], true).subtract(Manifold.cube([54, 54, 54], true)), hole = { x: 0, y: 0, d: 5 }, area = Math.PI * 6.25;
+  const one = drill(wasm, box, { spot: onTop(30), holes: [hole] }), all = drill(wasm, box, { spot: onTop(30), holes: [hole], depth: 'all' });
+  check('“first wall” stops there', near(box.volume() - one.solid.volume(), area * 3, 0.5) && holesIn(one.solid, -28.5).length === 0); check('“everything” goes out the far side', near(box.volume() - all.solid.volume(), area * 6, 1));
+  const close = Manifold.union([Manifold.cube([40, 40, 3], true), Manifold.cube([40, 40, 3], true).translate(0, 0, -3.3), Manifold.cube([2, 40, 8], true).translate(19, 0, -2)]); const c1 = drill(wasm, close, { spot: onTop(1.5), holes: [hole] }); check('a wall just behind is not marked', c1.notes.cut === 1 && near(close.trimByPlane([0, 0, -1], 1.7).volume(), c1.solid.trimByPlane([0, 0, -1], 1.7).volume(), 1e-3));
+  const thin = drill(wasm, box, { spot: onTop(30), holes: [screwHole('M4', 'nut')], test: true }); check('no nut pocket where the wall is too thin', !thin.fits[0] && thin.why.thin === 1);
+  const poke = drill(wasm, box, { spot: onTop(30), holes: [hole], depth: 8 }); check('says when a set depth comes out the other side', poke.notes.poked === 1);
+  // On a slope, square to it.
+  const k = Math.SQRT1_2, tilt = block.rotate([0, 45, 0]), mid = [20 * k, 0, 20 * k], r = drill(wasm, tilt, { spot: { point: mid, right: [k, 0, -k], up: [0, 1, 0], out: [k, 0, k] }, holes: [{ x: 5, y: 3, d: 6 }] }), flat = r.solid.rotate([0, -45, 0]), got = holesIn(flat, 10)[0];
+  check('holes go in square to a sloping face', got && near(got.x, 5, 0.02) && near(got.y, 3, 0.02) && near(got.d, 6, 0.02), got && `${got.x.toFixed(3)}, ${got.y.toFixed(3)}`);
+});
+run('model holes', () => {
+  const car = MODELS.rcbody.build(wasm, defaultsOf(MODELS.rcbody)), b = car.boundingBox(), M = toMesh(car);
+  // The highest point of the roof line, then a screw through it.
+  const ray = car.intersect(wasm.Manifold.cylinder(500, 0.2, 0.2, 8).translate(-20, 0, 0)), z = ray.boundingBox().max[2], r = drill(wasm, car, { spot: onTop(z, -20), holes: [screwHole('M4', 'plain')] });
+  check('a screw hole through the RC roof', r.notes.cut === 1 && !r.notes.split && bodies(wasm, r.solid).length === bodies(wasm, car).length && r.solid.volume() < car.volume(), `${(car.volume() - r.solid.volume()).toFixed(1)} mm³`);
+  const back = importSTL(kernel, writeSTL(toMesh(r.solid))); check('and it survives being saved', back.watertight && M.tris.length > 0 && b.max[2] > 0);
+  const s = splitModel(wasm, r.solid, { bed: [180, 180, 180] }); check('and still splits for printing', s.pieces.length > 1 && s.pieces.every((p) => p.fits));
+});
 run('trace', () => {
   const disc = (r, x0 = 60, y0 = 60) => (x, y) => Math.hypot(x - x0, y - y0) < r, one = (pic, kind) => { const ink = inkOf(pic, kind); return traceInk(ink, bestLevel(ink)); };
   const round = one(paint(120, 120, disc(40))), off = Math.max(...round[0].map(([x, y]) => Math.abs(Math.hypot(x - 60, y - 60) - 40)));

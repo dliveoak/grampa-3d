@@ -48,6 +48,8 @@
       <button class="wide" id="start-cut">Draw a cut</button></section>
     <section><h2>Text and pictures</h2><p class="hint">Put names, numbers and logos on a model, or make signs and key rings.</p>
       <button class="wide" id="start-mark">Add text or a picture</button></section>
+    <section><h2>Screw holes</h2><p class="hint">Drill one hole, or a pattern that lines up with goBILDA, REV and FRC parts.</p>
+      <button class="wide" id="start-hole">Add screw holes</button></section>
     <section><h2>Combine shapes</h2>
       <p class="hint" id="combine-hint"></p>
       <div class="stack">
@@ -123,6 +125,32 @@
     <div class="sticky"><button class="wide" id="mark-done">Done</button></div>
   </aside>
 
+  <aside class="left" id="left-hole" aria-label="Screw holes" hidden>
+    <section><h2>Screw holes</h2>
+      <div class="pair"><button data-hole="kit">Robot kit</button><button data-hole="one">One hole</button></div>
+      <div class="stack" id="hole-kit-row">
+        <label>Lines up with <select id="hole-pattern"></select></label>
+        <div class="pair"><label><span id="hole-cols-label"></span><input type="number" id="hole-cols" min="1" max="60" step="1"></label><label id="hole-rows-row"><span id="hole-rows-label"></span><input type="number" id="hole-rows" min="1" max="40" step="1"></label></div>
+      </div>
+      <div class="stack" id="hole-one-row">
+        <label>For <select id="hole-size"></select></label>
+        <label id="hole-width-row">Width of the hole (mm) <input type="number" id="hole-width" min="0.5" max="500" step="any"></label>
+        <label id="hole-style-row">Kind <select id="hole-style"><option value="plain">Plain hole</option><option value="head">Sunk screw head</option><option value="nut">Nut pocket</option><option value="insert">Heat-set insert</option></select></label>
+        <p class="hint" id="hole-style-hint"></p>
+      </div>
+      <label>How deep <select id="hole-go"><option value="wall">Through the first wall</option><option value="all">Through everything behind it</option><option value="depth">A set depth</option></select></label>
+      <label id="hole-deep-row">Depth (mm) <input type="number" id="hole-deep" min="0.2" max="1000" step="any"></label>
+      <label>Extra width for printing (mm) <input type="number" id="hole-room" min="0" max="2" step="any"></label>
+      <p class="hint">Printed holes come out a little small. 0.2 mm suits most printers.</p></section>
+    <section><h2>Put it on a model</h2>
+      <p class="hint" id="hole-hint" role="status"></p>
+      <div class="three"><button data-face="front">Front</button><button data-face="left">Left</button><button data-face="top">Top</button><button data-face="back">Back</button><button data-face="right">Right</button><button data-face="bottom">Bottom</button></div>
+      <div class="three" id="hole-nudge"><label>Across<input type="number" id="hole-dx" step="any"></label><label>Up<input type="number" id="hole-dy" step="any"></label><label>Turn °<input type="number" id="hole-turn" min="-360" max="360" step="any"></label></div>
+      <p class="hint" id="hole-nudge-hint">Across and Up are in mm from the middle of the model.</p>
+      <button class="primary wide" id="hole-apply">Add the holes</button></section>
+    <div class="sticky"><button class="wide" id="hole-done">Done</button></div>
+  </aside>
+
   <aside class="left" id="left-split" role="tabpanel" aria-labelledby="tab-split" hidden>
     <section><h2>What to split</h2><p id="split-source"></p></section>
     <section><h2>Your printer</h2>
@@ -139,13 +167,14 @@
         <option value="peg">Pegs and sockets</option>
         <option value="dowel">Holes with loose pins</option>
         <option value="tube">Tubes inside, with pins</option>
-        <option value="m4">M4 screws and nuts</option>
+        <option value="m4">Screws and nuts</option>
         <option value="none">Flat cuts, no joints</option>
       </select></label>
       <p class="hint" id="joint-hint"></p>
       <label>Gap per side <output id="clear-out"></output><input type="range" id="clearance" min="0.05" max="0.5" step="0.05"></label>
       <p class="hint">0.2 mm suits most printers. Go up if parts jam, down if they rattle.</p>
-      <label>Joint size <select id="joint-size"><option value="0">Automatic</option><option value="8">Small, 8 mm</option><option value="12">Medium, 12 mm</option><option value="18">Large, 18 mm</option><option value="26">Extra large, 26 mm</option></select></label>
+      <label id="joint-screw-row">Screw size <select id="joint-screw"></select></label>
+      <label id="joint-size-row">Joint size <select id="joint-size"><option value="0">Automatic</option><option value="8">Small, 8 mm</option><option value="12">Medium, 12 mm</option><option value="18">Large, 18 mm</option><option value="26">Extra large, 26 mm</option></select></label>
     </section>
     <section><h2>Cuts</h2>
       <label class="check"><input type="checkbox" id="auto" checked> Cut automatically until everything fits</label>

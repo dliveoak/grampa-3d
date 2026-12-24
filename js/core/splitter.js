@@ -11,15 +11,16 @@
 //    enough wall around it. "Loose pins" are the same connectors printed separately.
 // 5. Tubes: for hollow shells. Short tubes are built onto the inside of the wall on both sides of the cut,
 //    lined up so a loose pin runs through both. The outside of the model is not touched.
-// 6. Screws: one piece is extended past the cut to overlap the other, with holes for M4 screws and nuts (bolts.js).
+// 6. Screws: one piece is extended past the cut to overlap the other, with holes for screws and nuts (bolts.js).
 // 7. Symmetry: if the model mirrors left to right, so do the cuts and joints. Arms and other side
 //    limbs come off first, as matching pairs, and go back on with pins.
 import { toMesh, toSolid } from './kernel.js';
-import { boltPlan, boltsHold, cutBolts, REACH } from './bolts.js';
+import { boltPlan, boltsHold, cutBolts, reachOf } from './bolts.js';
+import { SCREWS } from './screws.js';
 
 const AXES = ['X', 'Y', 'Z'];
 export const DEFAULTS = {
-  bed: [180, 180, 180], margin: 2, joint: 'auto', clearance: 0.2, jointSize: 0, auto: true, symmetry: true, planes: [],
+  bed: [180, 180, 180], margin: 2, joint: 'auto', clearance: 0.2, jointSize: 0, screw: 'M4', auto: true, symmetry: true, planes: [],
 };
 const PERMS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 const MAX_PIECES = 150;
@@ -721,12 +722,12 @@ function chooseJoint(wasm, part, n, p, maps, opts) {
 }
 
 const protrusion = (joint) => (joint?.type === 'dovetail' ? Math.max(...joint.sites.map((x) => dovetailShape(x.head).depth))
-  : joint?.type === 'm4' ? REACH : joint?.type === 'peg' ? Math.max(...joint.sites.map((x) => x.L)) : 0);
+  : joint?.type === 'm4' ? joint.reach : joint?.type === 'peg' ? Math.max(...joint.sites.map((x) => x.L)) : 0);
 
 function chooseCut(wasm, part, room, maps, opts) {
   const { min, max } = part.bounds, dims = size(part.bounds), whole = estimate(dims, room);
   const ladder = dovetailLadder(opts), useTabs = opts.joint === 'auto' || opts.joint === 'dovetail';
-  const reserve = useTabs ? dovetailShape(ladder[0]).depth : opts.joint === 'peg' ? 6 : opts.joint === 'm4' ? REACH : 0;
+  const reserve = useTabs ? dovetailShape(ladder[0]).depth : opts.joint === 'peg' ? 6 : opts.joint === 'm4' ? reachOf(opts.screw) : 0;
   const list = [];
   for (let n = 0; n < 3; n++) {
     const edge = Math.min(dims[n] * 0.3, 15);
@@ -850,6 +851,7 @@ export function splitModel(wasm, solid, options = {}, progress = () => {}) {
   const room = opts.bed.map((b) => b - 2 * opts.margin);
   if (room.some((r) => !(r >= 40))) throw new Error('The printer must have at least 40 mm of usable room in every direction.');
   if (!(opts.clearance >= 0 && opts.clearance <= 1)) throw new Error('Clearance must be between 0 and 1 mm.');
+  if (!SCREWS[opts.screw]) throw new Error('That screw size is not in the list.');
   const before = solid.volume(), stats = { dust: 0, pins: [] };
   const roots = bodies(wasm, solid).filter((c) => c.volume() >= 2)
     .map((c) => ({ solid: c, bounds: c.boundingBox(), keep: [] }));
