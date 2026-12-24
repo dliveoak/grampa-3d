@@ -1,6 +1,13 @@
 // Colour schemes, used when a model is rebuilt from bricks. Each takes a point in the model's own drawing
 // coordinates (x, y, z as in the file that builds it) and names a colour.
 const C = { red: '#c8281e', dark: '#7a1712', orange: '#e8792b', yellow: '#f3c12c', lime: '#9ccb3b', green: '#3f8f46', forest: '#2d5f3a', aqua: '#7cc3bd', sky: '#63a9dc', blue: '#2a63b0', navy: '#22365e', purple: '#7e4fa0', pink: '#ee9fc0', white: '#f4f4ef', cream: '#eadcb6', tan: '#d3b27c', brown: '#7b4a2b', cocoa: '#54321f', skin: '#f0bd92', light: '#b4bcc2', grey: '#7d868d', black: '#25292c', glass: '#2f4552' };
+// The closest everyday name for a colour, for file names and parts lists.
+const NAMES = { red: C.red, 'dark red': C.dark, orange: C.orange, yellow: C.yellow, lime: C.lime, green: C.green, 'dark green': C.forest, aqua: C.aqua, 'light blue': C.sky, blue: C.blue, navy: C.navy, purple: C.purple, pink: C.pink, white: C.white, cream: C.cream, tan: C.tan, brown: C.brown, 'dark brown': C.cocoa, peach: C.skin, 'light gray': C.light, gray: C.grey, black: C.black, 'smoky blue': C.glass };
+export function colorName(hex) {
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), a = rgb(hex); let best = null;
+  for (const [name, h] of Object.entries(NAMES)) { const b = rgb(h), d = 2 * (a[0] - b[0]) ** 2 + 4 * (a[1] - b[1]) ** 2 + 3 * (a[2] - b[2]) ** 2; if (!best || d < best.d) best = { name, d }; }
+  return best.name;
+}
 const near = (x, y, z, a, b, c, r) => Math.hypot(x - a, y - b, z - c) < r;
 
 const SCHEMES = {

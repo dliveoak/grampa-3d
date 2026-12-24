@@ -70,7 +70,7 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; outline-
 .slide { display: flex; align-items: center; gap: 8px; } .slide input { width: 110px; }
 .bricky { background: #f3c12c; border-color: #b98a08; font-weight: 600; } .bricky:hover:not(:disabled) { background: #e5b41f; border-color: #8f6a04; }
 .bricks li { padding: 5px 6px; gap: 10px; border-bottom: 1px solid var(--line); border-radius: 0; } .bricks svg { flex: none; }
-#brick-bar .slide span { min-width: 118px; font-variant-numeric: tabular-nums; }
+#brick-bar { flex-wrap: wrap; max-width: calc(100% - 20px); } #brick-bar .slide span { min-width: 118px; font-variant-numeric: tabular-nums; }
 .cut-layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; outline-offset: -3px; }
 .cut-layer .line { fill: none; stroke: #b93a17; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .cut-layer .axis { stroke: #f3c544; stroke-width: 2; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; }

@@ -232,6 +232,7 @@ export class Viewport {
 
   contentBox() {
     const box = new THREE.Box3(), group = this.mode === 'model' ? this.objects : this.result;
+    if (this.mode === 'brickplates') { box.expandByObject(this.floor); box.max.z = 12; return box; }
     if (this.mode === 'bricks' && this.set) { const [x, y, z] = this.set.size; return box.set(new THREE.Vector3(-x / 2, -y / 2, 0), new THREE.Vector3(x / 2, y / 2, z + 2)); }
     for (const m of group.children) if (m.visible) { m.updateMatrixWorld(true); m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
     if (this.mode === 'plates') box.expandByObject(this.floor);
@@ -292,14 +293,30 @@ export class Viewport {
       for (let x = 0; x < w; x++) for (let y = 0; y < d; y++) parts.push(new THREE.CylinderGeometry(2.4, 2.4, 1.8, 18).rotateX(Math.PI / 2).translate((x - (w - 1) / 2) * 8, (y - (d - 1) / 2) * 8, 10.3));
       const m = new THREE.InstancedMesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ roughness: 0.38 }), list.length); parts.forEach((g) => g.dispose());
       m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.list = list;     // already in layer order
-      list.forEach((b, i) => { m.setMatrixAt(i, at.makeTranslation((b.x + w / 2 - set.nx / 2) * 8, (b.y + d / 2 - set.ny / 2) * 8, b.z * 9.6)); m.setColorAt(i, tint.set(set.colors[b.color])); });
+      list.forEach((b, i) => { m.setMatrixAt(i, this.homeOf(set, b, at)); m.setColorAt(i, tint.set(set.colors[b.color])); });
       this.brickwork.add(m);
     }
+  }
+  homeOf(set, b, at) { return at.makeTranslation((b.x + b.w / 2 - set.nx / 2) * 8, (b.y + b.d / 2 - set.ny / 2) * 8, b.z * 9.6); }
+  // Every brick laid out on printer beds. plates come from layoutPlates; bed is [x, y, z] in mm.
+  showBrickPlates(set, plates, bed) {
+    this.gizmo.detach(); this.mode = 'brickplates'; this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true; this.laidFlat = true;
+    const cols = Math.ceil(Math.sqrt(plates.length)), rows = Math.ceil(plates.length / cols), gap = 25, tint = new THREE.Color(), at = new THREE.Matrix4(), turn = new THREE.Matrix4().makeRotationZ(Math.PI / 2);
+    const spots = plates.map((_, i) => [(i % cols - cols / 2) * (bed[0] + gap), (rows / 2 - 1 - Math.floor(i / cols)) * (bed[1] + gap)]), where = new Map();
+    plates.forEach((p, i) => p.items.forEach((it) => where.set(it.n, [spots[i][0] + it.x, spots[i][1] + it.y])));
+    for (const m of this.brickwork.children) {
+      m.count = m.userData.list.length;
+      m.userData.list.forEach((b, i) => { const [x, y] = where.get(b.n); at.makeTranslation(x, y, 0); if (b.d > b.w) at.multiply(turn); m.setMatrixAt(i, at); m.setColorAt(i, tint.set(set.colors[b.color])); });
+      m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true;
+    }
+    this.setFloor(bed[0], bed[1], spots); for (const f of this.floor.children) { f.material.transparent = false; f.material.opacity = 1; f.material.depthWrite = true; }
+    this.light(this.contentBox()); this.draw();
   }
   // Shows the set built up to `layer`; earlier layers fade a little so the newest stands out.
   showBricks(set, layer) {
     this.gizmo.detach(); this.mode = 'bricks'; this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true;
     const tint = new THREE.Color(), pale = new THREE.Color('#dfe6e2'), last = layer >= set.nz;
+    if (this.laidFlat) { const at = new THREE.Matrix4(); this.laidFlat = false; for (const m of this.brickwork.children) { m.userData.list.forEach((b, i) => m.setMatrixAt(i, this.homeOf(set, b, at))); m.instanceMatrix.needsUpdate = true; } }
     for (const m of this.brickwork.children) {
       const { list } = m.userData; let n = 0; while (n < list.length && list[n].z < layer) n++; m.count = n;
       for (let i = 0; i < n; i++) { const b = list[i]; tint.set(set.colors[b.color]).multiplyScalar(1 + ((b.n * 37) % 11 - 5) * 0.008); if (!last && b.z < layer - 1) tint.lerp(pale, 0.45); m.setColorAt(i, tint); }

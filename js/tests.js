@@ -5,9 +5,9 @@ import { MODELS } from './core/library.js';
 import { importSTL, writeSTL, parseSTL, weld } from './core/stl.js';
 import { splitModel, packPlates, bodies, cavityMap } from './core/splitter.js';
 import { carve, tidyStroke, sliceRegion, mirrorLoop, viewFrame, areaOf } from './core/carve.js';
-import { brickify, brickPart, brickSolid } from './core/bricks.js';
+import { brickify, brickPart, brickSolid, layoutPlates } from './core/bricks.js';
 import { booklet, looseNote } from './core/booklet.js';
-import { FRAMES } from './core/paint.js';
+import { FRAMES, colorName } from './core/paint.js';
 import { buildFigure, FIGURES } from './core/figurines.js';
 import { crc32 } from './core/zip.js';
 
@@ -254,6 +254,27 @@ run('bricks: printed parts clip together', () => {
     check(`${size} sits beside its neighbour`, b.translate(w * 8, 0, 0).intersect(b).volume() < 1e-6);
   }
   const grip = (fit) => { const b = brickPart(wasm, '2x4', fit); return b.translate(0, 0, 9.6).intersect(b).volume(); }; check('snug grips more than normal, easy less', grip(0.06) > grip(0) && grip(0) >= grip(-0.08), [0.06, 0, -0.08].map((f) => grip(f).toFixed(2)).join(' > '));
+});
+run('bricks: print plates', () => {
+  const p = defaultsOf(MODELS.robot), mesh = toMesh(MODELS.robot.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: MODELS.robot.paint(p) }], { studs: 28 }); kernel.cleanup();
+  const reach = (size) => { const [d, w] = size.split('x').map(Number); return [w * 4 - 0.1, d * 4 - 0.1]; };
+  const sound = (name, plates, bed) => {
+    const all = plates.flatMap((q) => q.items), sizes = new Map(set.bricks.map((b) => [b.n, `${Math.min(b.w, b.d)}x${Math.max(b.w, b.d)}`]));
+    check(`${name}: every brick is there exactly once`, all.length === set.bricks.length && new Set(all.map((i) => i.n)).size === all.length && all.every((i) => sizes.get(i.n) === i.size), `${plates.length} plates`);
+    check(`${name}: all inside the bed`, all.every((i) => { const [a, b] = reach(i.size); return i.x - a >= 2.99 && i.y - b >= 2.99 && i.x + a <= bed[0] - 2.99 && i.y + b <= bed[1] - 2.99; }));
+    let tight = Infinity; for (const q of plates) q.items.forEach((i, k) => { for (const j of q.items.slice(k + 1)) { const [a, b] = reach(i.size), [c, d] = reach(j.size); tight = Math.min(tight, Math.max(Math.abs(i.x - j.x) - a - c, Math.abs(i.y - j.y) - b - d)); } });
+    check(`${name}: bricks keep their distance`, tight > 2.9, `${tight === Infinity ? 'single bricks' : tight.toFixed(2) + ' mm'}`);
+  };
+  for (const bed of [[180, 180, 180], [220, 220, 250], [250, 210, 220], [60, 60, 60]]) { const sorted = layoutPlates(set, bed), mixed = layoutPlates(set, bed, { byColor: false }); sound(`${bed[0]} × ${bed[1]} bed`, sorted, bed); sound(`${bed[0]} × ${bed[1]} bed, mixed`, mixed, bed);
+    check('one color per plate when asked, and mixing never needs more', sorted.every((q) => q.items.every((i) => set.bricks[i.n].color === q.color)) && mixed.length <= sorted.length, `${sorted.length} sorted, ${mixed.length} mixed`); }
+  check('a small set fits on one plate', layoutPlates(plainSet(wasm.Manifold.cube([40, 40, 48]), { studs: 8 }), [180, 180, 180]).length === 1);
+  let no = 0; for (const bed of [[40, 200, 200], [200, 200, 5]]) try { layoutPlates(set, bed); } catch { no++; } check('says so when the bed is too small', no === 2);
+  // Write a real plate, read it back, and count what is on it.
+  const plate = layoutPlates(set, [180, 180, 180], { byColor: false })[0], parts = Object.fromEntries([...new Set(plate.items.map((i) => i.size))].map((s) => [s, toMesh(brickPart(wasm, s))]));
+  const stl = writeSTL(plate.items.map((i) => ({ ...parts[i.size], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, i.x, i.y, 0, 1] }))), back = importSTL(kernel, stl), loose = bodies(wasm, back.solid), box = back.solid.boundingBox();
+  check('a plate STL holds separate, watertight bricks', back.watertight && loose.length === plate.items.length, `${loose.length} bricks, ${(stl.byteLength / 1e6).toFixed(1)} MB`);
+  check('all lying flat on the bed, studs up', loose.every((b) => near(b.boundingBox().min[2], 0, 0.01) && near(b.boundingBox().max[2], 11.4, 0.01)) && box.min[0] >= 2.9 && box.max[0] <= 177.1 && box.max[1] <= 177.1);
+  check('colors get everyday names', colorName('#c8281e') === 'red' && colorName('#ffffff') === 'white' && colorName('#000000') === 'black' && colorName('#2060c0') === 'blue');
 });
 run('bricks: one solid, and instructions', () => {
   const p = defaultsOf(MODELS.robot), mesh = toMesh(MODELS.robot.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: MODELS.robot.paint(p) }], { studs: 24 }), solid = brickSolid(wasm, set);

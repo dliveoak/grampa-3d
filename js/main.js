@@ -217,6 +217,11 @@ $('to-bricks').onclick = () => { setTab('bricks'); brickset.build(); };
 
 /* ---------- brick sets ---------- */
 const brickset = createBrickset({
+  // The same printer as on the Split tab, so it only has to be chosen once.
+  printer: {
+    list: Object.entries(PRINTERS).map(([k, [label]]) => [k, label]), get key() { return split.printer; }, get bed() { return split.bed; },
+    choose(k) { split.printer = k; if (PRINTERS[k][1]) split.bed = [...PRINTERS[k][1]]; }, resize(i, v) { split.bed = split.bed.with(i, v); split.printer = 'custom'; },
+  },
   viewport, el, ask, working, toast, targets: cutTargets, changed: () => render(), download: (...a) => download(...a), slug: (s) => slug(s),
   nameOf: (list) => (list.length === 1 ? list[0].name : 'My model'),
   payload: (list) => list.map((o) => ({ ...itemOf(o), inverse: matrixOf(o).invert().toArray(), color: o.color, kind: o.kind, params: o.params })),

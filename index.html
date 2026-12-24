@@ -130,6 +130,10 @@
       <label class="check"><input type="checkbox" id="brick-hollow" checked> Leave the inside hollow</label>
       <label>Brick fit when printed <select id="brick-fit"><option value="snug">Snug</option><option value="normal">Normal</option><option value="easy">Easy</option></select></label>
       <p class="hint">Standard 8 mm stud spacing. Print two bricks first to test the fit.</p></section>
+    <section><h2>Your printer</h2>
+      <label>Printer <select id="brick-printer"></select></label>
+      <div class="three"><label>Width<input type="number" id="brick-bed-x" min="60" max="2000"></label><label>Depth<input type="number" id="brick-bed-y" min="60" max="2000"></label><label>Height<input type="number" id="brick-bed-z" min="50" max="2000"></label></div>
+      <label class="check"><input type="checkbox" id="brick-bycolor" checked> One color per plate</label></section>
     <section><p class="hint">LEGO® is a trademark of the LEGO Group, which does not sponsor or endorse this site.</p></section>
     <div class="sticky"><button class="primary wide" id="brick-build">Build the set</button></div>
   </aside>
@@ -149,7 +153,7 @@
       <button data-mode="plates" aria-pressed="false">On the printer</button>
       <label class="slide" id="explode-label">Apart <input type="range" id="explode" min="0" max="1" step="0.01" value="0"></label>
     </div>
-    <div class="bar top-left" id="brick-bar" hidden><button id="brick-play">Watch it build</button><label class="slide"><span id="brick-layer-text"></span><input type="range" id="brick-layer" min="1" max="1" step="1" aria-label="Layer"></label></div>
+    <div class="bar top-left" id="brick-bar" hidden><button data-brickview="built" aria-pressed="true">Built</button><button data-brickview="flat" aria-pressed="false">Laid flat</button><button id="brick-play">Watch it build</button><label class="slide" id="brick-slide"><span id="brick-layer-text"></span><input type="range" id="brick-layer" min="1" max="1" step="1" aria-label="Layer"></label></div>
     <div class="bar top-right" id="camera-bar" role="group" aria-label="Camera">
       <button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="fit" title="F">Fit</button>
     </div>

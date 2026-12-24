@@ -5,6 +5,7 @@
 // 3. Bricks only hold together through their studs, so the set is checked as a network. Loose groups are
 //    re-tiled where they touch the rest, and if that fails a tying brick is added above or below the joint.
 import { boundsOfPoints } from './measure.js';
+import { packPlates } from './splitter.js';
 
 export const PITCH = 8, TALL = 9.6;
 const SIZES = [[2, 6], [2, 4], [2, 3], [2, 2], [1, 6], [1, 4], [1, 3], [1, 2], [1, 1]];
@@ -213,6 +214,25 @@ function lay(objects, { studs = 24, hollow = true }, seed) {
   };
 }
 
+/* ---------- print plates ---------- */
+
+const footprint = (size) => { const [d, w] = size.split('x').map(Number); return [w * PITCH - 0.2, d * PITCH - 0.2, TALL + 1.8]; };
+
+// Lays every brick flat, studs up, on as few printer beds as it can. With byColor, no plate mixes colours.
+// Returns [{ color (index, or null when mixed), items: [{ n, size, x, y }] }]; x, y are the brick's centre on the bed.
+export function layoutPlates(set, bed, { byColor = true, margin = 3, gap = 3 } = {}) {
+  const need = footprint([...set.parts].sort((a, b) => footprint(b.size)[0] - footprint(a.size)[0])[0].size)[0] + 2 * margin;
+  if (Math.min(bed[0], bed[1]) < Math.max(need, 16 + 2 * margin) || bed[2] < TALL + 2) throw new Error('The printer bed is too small for these bricks.');
+  const plates = [], groups = byColor ? set.colors.map((_, c) => set.bricks.filter((b) => b.color === c)) : [set.bricks];
+  groups.forEach((list, c) => {
+    if (!list.length) return;
+    const items = list.map((b) => { const size = sizeName(b.w, b.d); return { key: b.n, name: size, size: footprint(size) }; }), packed = packPlates(items, bed, margin, gap), base = plates.length;
+    for (let i = 0; i < packed.count; i++) plates.push({ color: byColor ? c : null, items: [] });
+    for (const it of items) { const at = packed.at.get(it.key); plates[base + at.plate].items.push({ n: it.key, size: it.name, x: at.x + it.size[0] / 2, y: at.y + it.size[1] / 2 }); }
+  });
+  return plates;
+}
+
 /* ---------- printable parts ---------- */
 
 // fit: added to every gripping surface, in mm. Positive grips tighter.
@@ -221,10 +241,10 @@ export function brickPart({ Manifold, CrossSection }, size, fit = 0) {
   const centres = (n, off) => Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * PITCH + off);
   let b = Manifold.cube([W, D, TALL], true).translate(0, 0, TALL / 2).subtract(Manifold.cube([W - 2 * wall, D - 2 * wall, TALL], true).translate(0, 0, TALL / 2 - roof));
   const add = [];
-  for (const x of centres(w, 0)) for (const y of centres(d, 0)) add.push(Manifold.cylinder(1.8 + 0.01, stud, stud - 0.1, 40).translate(x, y, TALL - 0.01));
+  for (const x of centres(w, 0)) for (const y of centres(d, 0)) add.push(Manifold.cylinder(1.8 + 0.01, stud, stud - 0.1, 28).translate(x, y, TALL - 0.01));
   const inner = TALL - roof + 0.01;
-  if (d > 1 && w > 1) for (const x of centres(w - 1, 0)) for (const y of centres(d - 1, 0)) add.push(CrossSection.circle(3.255 + fit / 2, 40).subtract(CrossSection.circle(2.4, 40)).extrude(inner).translate(x, y, 0));
-  else for (const x of centres(Math.max(w, d) - 1, 0)) add.push(Manifold.cylinder(inner, 1.55 + fit / 2, 1.55 + fit / 2, 32).translate(w > 1 ? x : 0, w > 1 ? 0 : x, 0));
+  if (d > 1 && w > 1) for (const x of centres(w - 1, 0)) for (const y of centres(d - 1, 0)) add.push(CrossSection.circle(3.255 + fit / 2, 28).subtract(CrossSection.circle(2.4, 28)).extrude(inner).translate(x, y, 0));
+  else for (const x of centres(Math.max(w, d) - 1, 0)) add.push(Manifold.cylinder(inner, 1.55 + fit / 2, 1.55 + fit / 2, 24).translate(w > 1 ? x : 0, w > 1 ? 0 : x, 0));
   return b.add(Manifold.union(add));
 }
 
