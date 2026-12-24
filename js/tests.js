@@ -5,6 +5,10 @@ import { MODELS } from './core/library.js';
 import { importSTL, writeSTL, parseSTL, weld } from './core/stl.js';
 import { splitModel, packPlates, bodies, cavityMap } from './core/splitter.js';
 import { carve, tidyStroke, sliceRegion, mirrorLoop, viewFrame, areaOf } from './core/carve.js';
+import { brickify, brickPart, brickSolid } from './core/bricks.js';
+import { booklet, looseNote } from './core/booklet.js';
+import { FRAMES } from './core/paint.js';
+import { buildFigure, FIGURES } from './core/figurines.js';
 import { crc32 } from './core/zip.js';
 
 // Each case is independent, so the page hands them out to several background workers at once.
@@ -211,6 +215,56 @@ run('model tubes on solid things', () => {
   const r = splitModel(wasm, MODELS.robot.build(wasm, defaultsOf(MODELS.robot)), { bed: [180, 180, 180], joint: 'tube' });
   check('a solid model gets pins in the material instead', r.steps.every((s) => s.type === 'dowel' && s.count > 0) && r.volumeAfter < r.volumeBefore);
 });
+// Checks a brick set from scratch, without trusting the builder's own bookkeeping.
+function checkSet(name, set) {
+  const at = new Map(), key = (x, y, z) => `${x},${y},${z}`; let clash = 0, outside = 0, odd = 0;
+  const sold = new Set(['1x1', '1x2', '1x3', '1x4', '1x6', '2x2', '2x3', '2x4', '2x6']);
+  set.bricks.forEach((b, i) => { if (!sold.has(`${Math.min(b.w, b.d)}x${Math.max(b.w, b.d)}`)) odd++; for (let y = b.y; y < b.y + b.d; y++) for (let x = b.x; x < b.x + b.w; x++) { if (x < 0 || y < 0 || x >= set.nx || y >= set.ny || b.z >= set.nz) outside++; if (at.has(key(x, y, b.z))) clash++; at.set(key(x, y, b.z), i); } });
+  const seen = new Set([0]), queue = [0];
+  while (queue.length) { const b = set.bricks[queue.pop()]; for (let y = b.y; y < b.y + b.d; y++) for (let x = b.x; x < b.x + b.w; x++) for (const s of [-1, 1]) { const n = at.get(key(x, y, b.z + s)); if (n !== undefined && !seen.has(n)) { seen.add(n); queue.push(n); } } }
+  check(`${name}: standard bricks, none overlapping`, clash === 0 && outside === 0 && odd === 0, `${set.bricks.length} bricks`);
+  check(`${name}: every brick is held by studs, in one piece`, seen.size === set.bricks.length && set.groups === 1);
+  check(`${name}: parts list adds up`, set.parts.reduce((n, p) => n + p.count, 0) === set.bricks.length);
+}
+const plainSet = (solid, options, color = '#c8281e') => { const m = toMesh(solid); return brickify([{ positions: m.positions, tris: m.tris, colorAt: () => color }], options); };
+run('bricks: every model', () => { for (const [kind, m] of Object.entries(MODELS)) {
+  const p = defaultsOf(m), mesh = toMesh(m.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: m.paint(p) }], { studs: 28 }); kernel.cleanup();
+  checkSet(m.label, set); if (kind !== 'dinosaur') check(`${m.label}: has its colors`, set.colors.length >= 3 && set.colors.every((c) => /^#[0-9a-f]{6}$/.test(c)), `${set.colors.length}`);
+} });
+run('bricks: color frames', () => { for (const [kind] of FIGURES) { const f = {}; buildFigure(wasm, kind, { height: 100 }, f); kernel.cleanup(); check(`color scheme lines up with the ${kind}`, [f.x, f.y, f.z, f.tall].every((v, i) => near(v, FRAMES[kind][i], 0.05)), [f.x, f.y, f.z, f.tall].map((v) => v.toFixed(3)).join(', ')); } });
+run('bricks: shapes', () => {
+  const block = plainSet(wasm.Manifold.cube([80, 40, 48]), { studs: 10, hollow: false }); checkSet('Solid block', block);
+  check('a block is the size it should be', block.nx === 10 && block.ny === 5 && block.nz === 5 && block.bricks.reduce((n, b) => n + b.w * b.d, 0) === 250);
+  const ball = wasm.Manifold.sphere(50, 64), full = plainSet(ball, { studs: 30, hollow: false }), hollow = plainSet(ball, { studs: 30 }); checkSet('Ball', full); checkSet('Hollow ball', hollow); check('hollow uses fewer bricks', hollow.bricks.length < full.bricks.length * 0.85, `${hollow.bricks.length} against ${full.bricks.length}`);
+  checkSet('Hanging arch', plainSet(wasm.Manifold.cube([120, 20, 80]).subtract(wasm.Manifold.cube([90, 30, 65]).translate(15, -5, -1)), { studs: 24 }));
+  checkSet('One-brick-thick plate', plainSet(wasm.Manifold.cube([200, 200, 9]), { studs: 24 }));
+  checkSet('Two separate posts', plainSet(wasm.Manifold.union([wasm.Manifold.cube([20, 20, 60]), wasm.Manifold.cube([20, 20, 60]).translate(60, 0, 0)]), { studs: 16 }));
+  const [a, b] = [wasm.Manifold.cube(40), wasm.Manifold.cube(40).translate(0, 0, 40)].map(toMesh), two = brickify([{ positions: a.positions, tris: a.tris, colorAt: () => '#111111' }, { positions: b.positions, tris: b.tris, colorAt: () => '#eeeeee' }], { studs: 12 });
+  checkSet('Two colors', two); check('each object keeps its color', two.bricks.every((k) => two.colors[k.color] === (k.z < two.nz / 2 ? '#111111' : '#eeeeee')));
+  check('the same model always gives the same set', JSON.stringify(plainSet(ball, { studs: 20 })) === JSON.stringify(plainSet(ball, { studs: 20 })));
+  let no = 0; for (const s of [2, 500]) try { plainSet(ball, { studs: s }); } catch { no++; } check('refuses silly sizes', no === 2);
+});
+run('bricks: printed parts clip together', () => {
+  for (const size of ['1x1', '1x2', '1x4', '2x2', '2x3', '2x4', '2x6']) {
+    const b = brickPart(wasm, size), [d, w] = size.split('x').map(Number), box = b.boundingBox();
+    check(`${size} is one solid of the right size`, bodies(wasm, b).length === 1 && near(box.max[0] - box.min[0], w * 8 - 0.2, 0.01) && near(box.max[1] - box.min[1], d * 8 - 0.2, 0.01) && near(box.max[2], 11.4, 0.01) && near(box.min[2], 0, 1e-6));
+    const press = (part) => part.translate(0, 0, 9.6).intersect(part).volume(), nudge = (part) => part.translate(0.15, 0, 9.6).intersect(part).volume();
+    // Seated: the studs just touch the walls and tubes. Nudged sideways: they bite at once, so there is no slop.
+    check(`${size} stacks with a light grip`, press(b) < 1.2 * w * d && nudge(b) > press(b) + 0.05, `${press(b).toFixed(2)} mm³, nudged ${nudge(b).toFixed(2)}`);
+    check(`${size} sits beside its neighbour`, b.translate(w * 8, 0, 0).intersect(b).volume() < 1e-6);
+  }
+  const grip = (fit) => { const b = brickPart(wasm, '2x4', fit); return b.translate(0, 0, 9.6).intersect(b).volume(); }; check('snug grips more than normal, easy less', grip(0.06) > grip(0) && grip(0) >= grip(-0.08), [0.06, 0, -0.08].map((f) => grip(f).toFixed(2)).join(' > '));
+});
+run('bricks: one solid, and instructions', () => {
+  const p = defaultsOf(MODELS.robot), mesh = toMesh(MODELS.robot.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: MODELS.robot.paint(p) }], { studs: 24 }), solid = brickSolid(wasm, set);
+  check('the set as one solid is closed and in one piece', bodies(wasm, solid).length === 1 && solid.volume() > set.bricks.reduce((n, b) => n + b.w * b.d, 0) * 8 * 8 * 9.6, `${(solid.volume() / 1000).toFixed(0)} cm³`);
+  const back = importSTL(kernel, writeSTL(toMesh(solid))); check('and survives being saved as an STL', back.watertight && near(back.solid.volume(), solid.volume(), solid.volume() * 1e-3));
+  const html = booklet(set, '<script>alert(1)</script>', { cover: '', pictures: [] }), drawn = (html.match(/class="step"/g) ?? []).length;
+  check('one step per layer', drawn === new Set(set.bricks.map((b) => b.z)).size, `${drawn} steps`); check('a model name cannot inject code', !html.includes('<script>'));
+  // A brick that floats must be announced, and must really be joined by the layer it names.
+  const ok = set.bricks.every((b) => { const at = new Map(set.bricks.filter((k) => k.z <= b.joins).flatMap((k) => { const o = []; for (let y = k.y; y < k.y + k.d; y++) for (let x = k.x; x < k.x + k.w; x++) o.push([`${x},${y},${k.z}`, k]); return o; })); const seen = new Set([b]), q = [b]; while (q.length) { const k = q.pop(); if (k.z === 0) return true; for (let y = k.y; y < k.y + k.d; y++) for (let x = k.x; x < k.x + k.w; x++) for (const s of [-1, 1]) { const n = at.get(`${x},${y},${k.z + s}`); if (n && !seen.has(n)) { seen.add(n); q.push(n); } } } return false; });
+  check('hanging bricks are joined when the instructions say', ok && set.bricks.some((b) => b.joins > b.z) && Array.from({ length: set.nz }, (_, z) => looseNote(set.bricks, z)).some((n) => n.includes('joined by layer')));
+});
 run('memory is released', () => {
   const heap = () => (wasm.HEAPU8 ?? wasm.HEAP8).length / 1e6, mesh = toMesh(MODELS.robot.build(wasm, defaultsOf(MODELS.robot)));
   const once = () => { kernel.cleanup(); const s = toSolid(wasm, mesh), r = splitModel(wasm, s, { bed: [180, 180, 180] }); kernel.cleanup(); return [s, r]; };
@@ -229,7 +283,7 @@ if (isPage) {
   const log = document.getElementById('log'), sum = document.getElementById('sum'), slots = new Map(), t0 = performance.now();
   for (const i of todo) { const d = document.createElement('div'); slots.set(i, d); log.append(d); }
   // Leave some of the computer free. Whole models take longest, so they go first.
-  const count = Math.min(todo.length, 6, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)), queue = [...todo].sort((a, b) => cases[b].name.startsWith('model') - cases[a].name.startsWith('model'));
+  const count = Math.min(todo.length, 6, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)), queue = [...todo].sort((a, b) => /^(model|bricks)/.test(cases[b].name) - /^(model|bricks)/.test(cases[a].name));
   let pass = 0, fail = 0, left = todo.length;
   const show = () => { sum.textContent = `${pass} passed, ${fail} failed${left ? `, ${left} of ${todo.length} cases still running` : ` in ${Math.round((performance.now() - t0) / 1000)} s`}`; if (!left) window.__done = { pass, fail }; };
   const finish = (i, result) => {

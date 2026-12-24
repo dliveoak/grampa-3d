@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Grampa 3D</title>
-<meta name="description" content="Model in 3D, split big parts into interlocking pieces, and download them for 3D printing.">
+<meta name="description" content="Model in 3D, split big parts into interlocking pieces, turn them into brick sets, and download them for 3D printing.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Grampa 3D">
 <meta property="og:description" content="Model in 3D, split big parts into interlocking pieces, and download them for 3D printing. Free, and runs in your browser.">
@@ -25,6 +25,7 @@
   <nav role="tablist" aria-label="Workspace">
     <button role="tab" id="tab-model" aria-controls="left-model" aria-selected="true" data-tab="model">Model</button>
     <button role="tab" id="tab-split" aria-controls="left-split" aria-selected="false" data-tab="split">Split for printing</button>
+    <button role="tab" id="tab-bricks" aria-controls="left-bricks" aria-selected="false" data-tab="bricks">Brick set</button>
   </nav>
   <div class="tools">
     <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -39,8 +40,10 @@
   <aside class="left" id="left-model" role="tabpanel" aria-labelledby="tab-model">
     <section><h2>Add a shape</h2><div class="shapes" id="shapes"></div>
       </section>
-    <section><h2>Ready-made models</h2><p class="hint">Car bodies and figurines you can resize, split and print.</p>
+    <section><h2>Ready-made models</h2><p class="hint">Cars, characters, a castle and more. Resize, split and print them.</p>
       <button class="wide" id="browse">Browse models</button></section>
+    <section><h2>Brick set</h2><p class="hint">Rebuild your model from LEGO-style bricks, with instructions.</p>
+      <button class="wide bricky" id="to-bricks">Turn into a brick set</button></section>
     <section><h2>Cut by drawing</h2><p class="hint">See the model flat from any side and draw the part to remove.</p>
       <button class="wide" id="start-cut">Draw a cut</button></section>
     <section><h2>Combine shapes</h2>
@@ -55,7 +58,7 @@
       <div class="pair">
         <button id="duplicate">Duplicate</button><button id="remove">Delete</button>
         <button id="mirror-x">Mirror X</button><button id="mirror-y">Mirror Y</button>
-        <button id="centre">Centre</button><button id="drop">Drop to mat</button>
+        <button id="centre">Center</button><button id="drop">Drop to mat</button>
         <button id="separate" class="span">Separate loose parts</button>
       </div></section>
   </aside>
@@ -117,6 +120,20 @@
     <div class="sticky"><button class="primary wide" id="split">Split into pieces</button></div>
   </aside>
 
+  <aside class="left" id="left-bricks" role="tabpanel" aria-labelledby="tab-bricks" hidden>
+    <section><h2>What to build</h2><p id="brick-source"></p></section>
+    <section><h2>Size</h2>
+      <label>Longest side <output id="brick-studs-text"></output><input type="range" id="brick-studs" min="10" max="48" step="1"></label>
+      <p class="hint">More studs show more detail, and use many more bricks.</p></section>
+    <section><h2>Bricks</h2>
+      <label>Colors <select id="brick-scheme"><option value="model">Full color, where the model has it</option><option value="one">One color per object</option><option value="rainbow">Rainbow stripes</option></select></label>
+      <label class="check"><input type="checkbox" id="brick-hollow" checked> Leave the inside hollow</label>
+      <label>Brick fit when printed <select id="brick-fit"><option value="snug">Snug</option><option value="normal">Normal</option><option value="easy">Easy</option></select></label>
+      <p class="hint">Standard 8 mm stud spacing. Print two bricks first to test the fit.</p></section>
+    <section><p class="hint">LEGO® is a trademark of the LEGO Group, which does not sponsor or endorse this site.</p></section>
+    <div class="sticky"><button class="primary wide" id="brick-build">Build the set</button></div>
+  </aside>
+
   <div class="view" id="view">
     <canvas id="canvas" tabindex="0" aria-label="3D view. Drag to turn, scroll to zoom, right-drag to pan."></canvas>
     <svg id="cut-layer" class="cut-layer" role="application" aria-label="Drawing area. Drag to draw, scroll to zoom, right-drag to move." hidden></svg>
@@ -132,6 +149,7 @@
       <button data-mode="plates" aria-pressed="false">On the printer</button>
       <label class="slide" id="explode-label">Apart <input type="range" id="explode" min="0" max="1" step="0.01" value="0"></label>
     </div>
+    <div class="bar top-left" id="brick-bar" hidden><button id="brick-play">Watch it build</button><label class="slide"><span id="brick-layer-text"></span><input type="range" id="brick-layer" min="1" max="1" step="1" aria-label="Layer"></label></div>
     <div class="bar top-right" id="camera-bar" role="group" aria-label="Camera">
       <button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="fit" title="F">Fit</button>
     </div>
@@ -144,6 +162,7 @@
     <section><h2>On the mat</h2><ul class="list" id="objects"></ul></section>
     <section id="props"></section>
   </aside>
+  <aside class="right" id="right-bricks" hidden><div id="brick-results"></div></aside>
   <aside class="right" id="right-split" hidden>
     <div id="results"></div>
   </aside>

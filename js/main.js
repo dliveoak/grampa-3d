@@ -7,6 +7,7 @@ import { packPlates } from './core/splitter.js';
 import { openSketch } from './sketch.js';
 import { loadState, saveState } from './storage.js';
 import { createCutter } from './cutter.js';
+import { createBrickset } from './brickset.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -73,7 +74,7 @@ const split = { printer: 'mini', bed: [180, 180, 180], joint: 'auto', clearance:
 const viewport = new Viewport($('canvas'), {
   onPick: (id, add) => {
     if (tab === 'split') { if (split.result) { split.picked = split.picked === id ? null : id; render(); document.querySelector('.piece.on')?.scrollIntoView({ block: 'nearest' }); } return; }
-    select(id, add);
+    if (tab === 'model') select(id, add);
   },
   onTransform: (id, t) => update(id, t),
 });
@@ -212,6 +213,19 @@ function startCut() {
   cutter.start();
 }
 $('start-cut').onclick = startCut;
+$('to-bricks').onclick = () => { setTab('bricks'); brickset.build(); };
+
+/* ---------- brick sets ---------- */
+const brickset = createBrickset({
+  viewport, el, ask, working, toast, targets: cutTargets, changed: () => render(), download: (...a) => download(...a), slug: (s) => slug(s),
+  nameOf: (list) => (list.length === 1 ? list[0].name : 'My model'),
+  payload: (list) => list.map((o) => ({ ...itemOf(o), inverse: matrixOf(o).invert().toArray(), color: o.color, kind: o.kind, params: o.params })),
+  signature: () => cutTargets().map((o) => [o.id, o.pos, o.rot, o.scale, o.params, o.color, o.mesh.tris.length]),
+  addSolid(name, mesh, color) {
+    const o = makeObject(uniqueName(name), mesh, { kind: 'solid', color });
+    commit({ objects: [...doc.objects.map((x) => ({ ...x, visible: false })), o], selected: [o.id] }); setTab('model'); viewport.view('iso'); toast('Added as one solid. Other objects are hidden.');
+  },
+});
 
 /* ---------- files out ---------- */
 function download(data, name, type = 'model/stl') {
@@ -294,6 +308,7 @@ function plates() {
 
 /* ---------- rendering ---------- */
 function showView() {
+  if (tab === 'bricks') { if (brickset.set) brickset.show(); else viewport.showModel(doc.objects, [], gizmo, false); return; }
   if (tab === 'model' && cutter.active) { viewport.showModel(doc.objects, [], gizmo, false); cutter.refresh(); }
   else if (tab === 'model') viewport.showModel(doc.objects, doc.selected, gizmo, $('snap').checked);
   else {
@@ -303,7 +318,7 @@ function showView() {
 }
 function render() {
   document.body.dataset.tab = tab;
-  for (const t of ['model', 'split']) { $(`tab-${t}`).setAttribute('aria-selected', tab === t); $(`left-${t}`).hidden = $(`right-${t}`).hidden = tab !== t; }
+  for (const t of ['model', 'split', 'bricks']) { $(`tab-${t}`).setAttribute('aria-selected', tab === t); $(`left-${t}`).hidden = $(`right-${t}`).hidden = tab !== t; }
   const cutting = tab === 'model' && cutter.active;
   if (cutting) $('left-model').hidden = true;
   $('left-cut').hidden = $('cut-layer').toggleAttribute('hidden', !cutting); $('cut-bar').hidden = !cutting; $('camera-bar').hidden = cutting; $('right-model').inert = cutting;
@@ -311,14 +326,14 @@ function render() {
   $('gizmo-bar').hidden = tab !== 'model' || cutting; $('split-bar').hidden = tab !== 'split' || !split.result; $('empty').hidden = doc.objects.length > 0;
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
   const list = chosen(), n = list.length;
-  $('save').textContent = tab === 'split' && split.result ? 'Download all pieces' : n && tab === 'model' ? 'Download selected' : 'Download STL'; $('save').disabled = !doc.objects.length;
+  $('save').textContent = tab === 'bricks' && brickset.set ? 'Download the set' : tab === 'split' && split.result ? 'Download all pieces' : n && tab === 'model' ? 'Download selected' : 'Download STL'; $('save').disabled = !doc.objects.length;
   const closed = list.every((o) => o.watertight);
   $('combine-hint').textContent = n < 2 ? 'Click one shape, then Shift-click others.' : `${n} selected. First: ${list[0].name}.`;
   document.querySelectorAll('[data-op]').forEach((b) => { b.disabled = n < 2 || !closed; });
   for (const id of ['duplicate', 'remove', 'mirror-x', 'mirror-y', 'centre', 'drop']) $(id).disabled = !n;
   $('separate').disabled = n !== 1 || !closed;
   document.querySelectorAll('[data-gizmo]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.gizmo === gizmo));
-  if (tab === 'model') { renderObjects(); renderProps(list); } else { renderSplitPanel(); renderResults(); }
+  if (tab === 'model') { renderObjects(); renderProps(list); $('brick-bar').hidden = true; } else if (tab === 'bricks') brickset.render(); else { $('brick-bar').hidden = true; renderSplitPanel(); renderResults(); }
   showView();
 }
 function renderObjects() {
@@ -351,7 +366,7 @@ function renderProps(list) {
   kids.push(el('h3', { textContent: 'Overall size (mm)' }), triple((i) => size[i] * o.scale[i], (i, v) => { const k = v / (size[i] * o.scale[i]); update(o.id, { scale: keepRatio ? o.scale.map((s) => s * k) : o.scale.with(i, o.scale[i] * k) }); }, { min: 0.1 }), el('label', { className: 'check' }, ratio, 'Keep proportions'));
   if (o.kind === 'import') kids.push(el('button', { textContent: 'Inches to mm (× 25.4)', onclick: () => { update(o.id, { scale: o.scale.map((s) => s * 25.4) }); viewport.view('fit'); } }));
   const color = el('input', { type: 'color', value: o.color }); color.onchange = () => update(o.id, { color: color.value });
-  kids.push(el('label', { className: 'check' }, color, 'Colour'), el('p', { className: 'hint', textContent: `${(o.mesh.tris.length / 3).toLocaleString('en')} triangles` }));
+  kids.push(el('label', { className: 'check' }, color, 'Color'), el('p', { className: 'hint', textContent: `${(o.mesh.tris.length / 3).toLocaleString('en')} triangles` }));
   box.replaceChildren(...kids);
 }
 function renderSplitPanel() {
@@ -423,10 +438,10 @@ for (const id of ['duplicate', 'remove', 'centre', 'drop', 'separate']) $(id).on
 $('mirror-x').onclick = () => actions.mirror(0); $('mirror-y').onclick = () => actions.mirror(1);
 $('undo').onclick = () => undo(past, future); $('redo').onclick = () => undo(future, past);
 $('open').onclick = () => $('file').click(); $('file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; setTab('model'); openFiles(f); };
-$('save').onclick = () => (tab === 'split' && split.result ? downloadZip() : downloadModel());
-function setTab(t) { if (tab === t) return; cutter.stop(); tab = t; split.step = null; render(); viewport.view('fit'); }
+$('save').onclick = () => (tab === 'bricks' && brickset.set ? brickset.everything() : tab === 'split' && split.result ? downloadZip() : downloadModel());
+function setTab(t) { if (tab === t) return; cutter.stop(); brickset.stop(); tab = t; split.step = null; render(); viewport.view('fit'); }
 document.querySelectorAll('nav [data-tab]').forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
-document.querySelector('nav').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { setTab(tab === 'model' ? 'split' : 'model'); $(`tab-${tab}`).focus(); } });
+document.querySelector('nav').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const t = ['model', 'split', 'bricks']; setTab(t[(t.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3]); $(`tab-${tab}`).focus(); } });
 document.querySelectorAll('[data-gizmo]').forEach((b) => { b.onclick = () => { gizmo = b.dataset.gizmo; render(); }; });
 $('snap').onchange = showView;
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => viewport.view(b.dataset.view); });

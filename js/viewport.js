@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const rad = Math.PI / 180;
 export function matrixOf(o) {
@@ -119,8 +120,8 @@ export class Viewport {
     const sun = this.sun = new THREE.DirectionalLight('#fff6e6', 2.3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.6;
     s.add(sun, sun.target);
     const fillLight = new THREE.DirectionalLight('#dfeaff', 0.7); fillLight.position.set(-3, 2, 1); s.add(fillLight);
-    this.floor = new THREE.Group(); this.objects = new THREE.Group(); this.result = new THREE.Group(); this.planes = new THREE.Group();
-    s.add(this.floor, this.objects, this.result, this.planes);
+    this.floor = new THREE.Group(); this.objects = new THREE.Group(); this.result = new THREE.Group(); this.planes = new THREE.Group(); this.brickwork = new THREE.Group();
+    s.add(this.floor, this.objects, this.result, this.planes, this.brickwork);
 
     const orbit = this.orbit = new OrbitControls(cam, canvas); orbit.maxPolarAngle = Math.PI * 0.94; orbit.addEventListener('change', () => this.draw());
     const giz = this.gizmo = new TransformControls(cam, canvas); s.add(giz.getHelper());
@@ -231,6 +232,7 @@ export class Viewport {
 
   contentBox() {
     const box = new THREE.Box3(), group = this.mode === 'model' ? this.objects : this.result;
+    if (this.mode === 'bricks' && this.set) { const [x, y, z] = this.set.size; return box.set(new THREE.Vector3(-x / 2, -y / 2, 0), new THREE.Vector3(x / 2, y / 2, z + 2)); }
     for (const m of group.children) if (m.visible) { m.updateMatrixWorld(true); m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
     if (this.mode === 'plates') box.expandByObject(this.floor);
     if (box.isEmpty()) box.set(new THREE.Vector3(-100, -100, 0), new THREE.Vector3(100, 100, 60));
@@ -254,7 +256,7 @@ export class Viewport {
 
   /* ----- modelling ----- */
   showModel(objects, selected, gizmoMode, snap) {
-    this.mode = 'model'; this.result.visible = false; this.objects.visible = true; this.planes.visible = false;
+    this.mode = 'model'; this.result.visible = this.brickwork.visible = false; this.objects.visible = true; this.planes.visible = false;
     const seen = new Set();
     for (const o of objects) {
       seen.add(o.id);
@@ -279,6 +281,40 @@ export class Viewport {
     this.light(box); this.draw();
   }
 
+  /* ----- brick sets ----- */
+  setBricks(set) {
+    for (const m of this.brickwork.children) { m.geometry.dispose(); m.material.dispose(); m.dispose(); }
+    this.brickwork.clear(); this.set = set; if (!set) return;
+    const kinds = new Map(); for (const b of set.bricks) { const k = `${b.w}x${b.d}`; if (!kinds.has(k)) kinds.set(k, []); kinds.get(k).push(b); }
+    const at = new THREE.Matrix4(), tint = new THREE.Color();
+    for (const [k, list] of kinds) {
+      const [w, d] = k.split('x').map(Number), parts = [new THREE.BoxGeometry(w * 8 - 0.35, d * 8 - 0.35, 9.45).translate(0, 0, 4.72)];
+      for (let x = 0; x < w; x++) for (let y = 0; y < d; y++) parts.push(new THREE.CylinderGeometry(2.4, 2.4, 1.8, 18).rotateX(Math.PI / 2).translate((x - (w - 1) / 2) * 8, (y - (d - 1) / 2) * 8, 10.3));
+      const m = new THREE.InstancedMesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ roughness: 0.38 }), list.length); parts.forEach((g) => g.dispose());
+      m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.list = list;     // already in layer order
+      list.forEach((b, i) => { m.setMatrixAt(i, at.makeTranslation((b.x + w / 2 - set.nx / 2) * 8, (b.y + d / 2 - set.ny / 2) * 8, b.z * 9.6)); m.setColorAt(i, tint.set(set.colors[b.color])); });
+      this.brickwork.add(m);
+    }
+  }
+  // Shows the set built up to `layer`; earlier layers fade a little so the newest stands out.
+  showBricks(set, layer) {
+    this.gizmo.detach(); this.mode = 'bricks'; this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true;
+    const tint = new THREE.Color(), pale = new THREE.Color('#dfe6e2'), last = layer >= set.nz;
+    for (const m of this.brickwork.children) {
+      const { list } = m.userData; let n = 0; while (n < list.length && list[n].z < layer) n++; m.count = n;
+      for (let i = 0; i < n; i++) { const b = list[i]; tint.set(set.colors[b.color]).multiplyScalar(1 + ((b.n * 37) % 11 - 5) * 0.008); if (!last && b.z < layer - 1) tint.lerp(pale, 0.45); m.setColorAt(i, tint); }
+      m.instanceColor.needsUpdate = true;
+    }
+    const up = (v) => Math.max(200, Math.ceil((v + 80) / 100) * 100); this.setFloor(up(set.size[0]), up(set.size[1])); for (const f of this.floor.children) { f.material.transparent = false; f.material.opacity = 1; f.material.depthWrite = true; }
+    this.light(this.contentBox()); this.draw();
+  }
+  // A picture of the current scene from a standard angle, as a JPEG data URL.
+  snapshot(w, h) {
+    const cam = this.camera, keep = [cam.position.clone(), this.orbit.target.clone(), cam.aspect, cam.near, cam.far], ratio = this.renderer.getPixelRatio();
+    this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); cam.aspect = w / h; this.view('iso'); this.renderer.render(this.scene, cam); const url = this.canvas.toDataURL('image/jpeg', 0.82);
+    [cam.aspect, cam.near, cam.far] = keep.slice(2); cam.position.copy(keep[0]); this.orbit.target.copy(keep[1]); this.renderer.setPixelRatio(ratio); this.resize(); this.orbit.update(); return url;
+  }
+
   /* ----- split results ----- */
   setResult(result, colors) {
     this.result.clear(); this.pieces = [];
@@ -296,7 +332,7 @@ export class Viewport {
 
   // layout: { mode: 'explode'|'plates', explode: 0..1, step, picked, plates }
   showSplit({ mode, explode, step, picked, plates, bed, planes, source }) {
-    this.gizmo.detach();
+    this.gizmo.detach(); this.brickwork.visible = false;
     const hasResult = !!this.data;
     this.mode = hasResult ? (mode === 'plates' ? 'plates' : 'split') : 'model';
     this.objects.visible = !hasResult; this.result.visible = hasResult;

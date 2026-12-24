@@ -5,6 +5,7 @@ import { MODELS } from './core/library.js';
 import { importSTL } from './core/stl.js';
 import { splitModel, bodies } from './core/splitter.js';
 import { carve } from './core/carve.js';
+import { brickify, brickPart, brickSolid } from './core/bricks.js';
 
 const ready = loadKernel();
 
@@ -41,6 +42,22 @@ const jobs = {
     if (out.every((x) => x?.empty) && out.length === items.length) throw new Error('That would remove the whole model.');
     return { items: out, removed };
   },
+  // items: [{ mesh, matrix, inverse, color, kind, params }]
+  bricks: (_, { items, studs, hollow, scheme }) => {
+    const move = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+    let lo = Infinity, hi = -Infinity;
+    const objects = items.map(({ mesh, matrix, inverse, color, kind, params }) => {
+      const p = mesh.positions, q = new Float32Array(p.length);
+      for (let i = 0; i < p.length; i += 3) { const v = move(matrix, p[i], p[i + 1], p[i + 2]); q.set(v, i); lo = Math.min(lo, v[2]); hi = Math.max(hi, v[2]); }
+      const paint = scheme === 'model' && params ? MODELS[kind]?.paint?.(params) : null;
+      const bands = ['#c8281e', '#e8792b', '#f3c12c', '#3f8f46', '#2a63b0', '#7e4fa0'];
+      const colorAt = scheme === 'rainbow' ? (x, y, z) => bands[Math.min(5, Math.max(0, Math.floor((hi - z) / (hi - lo) * 6)))] : paint ? (x, y, z) => paint(...move(inverse, x, y, z)) : () => color;
+      return { positions: q, tris: mesh.tris, colorAt };
+    });
+    return brickify(objects, { studs, hollow });
+  },
+  brickParts: ({ wasm }, { sizes, fit }) => Object.fromEntries(sizes.map((s) => [s, toMesh(brickPart(wasm, s, fit))])),
+  brickSolid: ({ wasm }, { set }) => ({ mesh: toMesh(brickSolid(wasm, set)) }),
   separate: ({ wasm }, { item }) => bodies(wasm, toSolid(wasm, item.mesh, item.matrix)).map((s) => ({ mesh: toMesh(s), volume: s.volume() })),
   split: ({ wasm }, { items, options }, progress) => {
     const solids = items.map((i) => toSolid(wasm, i.mesh, i.matrix));

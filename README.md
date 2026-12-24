@@ -17,7 +17,8 @@ Then open http://localhost:8080. There is no build step. It needs internet acces
 ## What it does
 
 - **Model**: box, cylinder, sphere, cone, tube, ring, wedge, drawn outlines (raised or spun), move/turn/resize, join, cut, overlap, wrap, mirror, undo. Work is saved in the browser.
-- **Ready-made models**: a 1961 Ford Falcon body, a touring-car body, and twelve figurines (gnome, astronaut, dinosaur, robot, rocket, cat, bear, owl, elephant, octopus, duck, snowman). All are original, resizable, and downloadable as STL. To add one, see `js/core/library.js`.
+- **Ready-made models**: a 1961 Ford Falcon body, a touring-car body, fourteen figurines (gnome, astronaut, dinosaur, dragon, unicorn, robot, rocket and more), a castle, a pirate ship, a steam train and a flying saucer. All are original, resizable, and downloadable as STL. To add one, see `js/core/library.js`.
+- **Brick set**: rebuilds the model from LEGO-style bricks, checks that every brick is held by its studs, and makes a parts list, step-by-step instructions and printable bricks. Code is in `js/core/bricks.js`; color schemes are in `js/core/paint.js`.
 - **Cut by drawing**: look at the model flat from any side, draw freehand, with corners, or as a slice line, and remove that shape through the whole model or to a set depth. Can mirror the drawing, or keep only what was drawn. Scroll to zoom, right-drag to move, `Enter` to cut, `Esc` to back out. Geometry is in `js/core/carve.js`.
 - **STL**: opens binary and text files, repairs flipped or duplicate triangles and simple holes, exports binary STL in mm.
 - **Split**: pick a printer and joint type. You get the pieces, a print-plate layout, an ordered assembly guide, and a ZIP of STLs.
@@ -45,6 +46,15 @@ Shortcuts: `W` `E` `R` move/turn/resize, `F` fit view, `Ctrl+Z` / `Ctrl+Y`, `Ctr
 - In 3 mm walls a tongue is only about 1 mm thick. It lines the pieces up and gives glue a grip, but dovetails or thicker walls are stronger.
 - The fit check is geometric. Print two small neighbouring pieces first to tune the gap for your printer.
 - STLs with badly broken surfaces can be viewed but not split.
+
+## How brick sets work (`js/core/bricks.js`)
+
+1. The model is measured on a grid of brick-sized cells with vertical rays. Thin features such as sails are kept if they stand out sharply from their neighbours; hollow shells such as car bodies are filled in.
+2. Each layer is tiled with standard bricks, preferring large ones that cross the joints in the layer below.
+3. The set is checked as a network of studs. Loose groups are re-tiled, then tied with an extra brick above or below, and each tie is kept only if it helps.
+4. Bricks that hang free until a later layer are found, and the instructions say when they are joined.
+
+Printed bricks use the standard 8 mm pitch, 9.6 mm height and 4.8 mm studs. LEGO® is a trademark of the LEGO Group, which does not sponsor or endorse this project.
 
 ## Tests
 

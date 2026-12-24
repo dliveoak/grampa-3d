@@ -2,6 +2,7 @@
 // blended together, then turned into a solid. The robot and rocket are built from hard shapes.
 // All are drawn about 100 units tall, facing -Y, standing on z = 0, then scaled to the chosen height.
 
+import { castle, train, ship, ufo } from './scenes.js';
 /* ---- sculpting tools: every function returns a distance, negative inside ---- */
 const { hypot, abs, max, min, sin, cos, atan2, PI } = Math;
 const ball = (x, y, z, cx, cy, cz, r) => hypot(x - cx, y - cy, z - cz) - r;
@@ -37,6 +38,15 @@ const join = (d, a, b, c, e, f) => {
   return d;
 };
 const carve = (a, b, k) => -blend(-a, b, k);                                                    // a with b scooped out
+// Signed distance to a flat polygon in the (x, z) plane.
+const flat = (x, z, pts) => {
+  let d = Infinity, s = 1;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[j], ex = bx - ax, ez = bz - az, wx = x - ax, wz = z - az, t = max(0, min(1, (wx * ex + wz * ez) / (ex * ex + ez * ez)));
+    d = min(d, hypot(wx - ex * t, wz - ez * t)); const a = z >= az, b = z < bz, c = ex * wz > ez * wx; if ((a && b && c) || (!a && !b && !c)) s = -s;
+  }
+  return s * d;
+};
 const smile = (x, y, z, cx, cy, cz, R, r) => (z > cz - R * 0.25 ? hypot(abs(x - cx) - R * 0.968, y - cy, z - cz + R * 0.25) - r : hoop(x, y, z, cx, cy, cz, R, r));
 
 const SOFT = {
@@ -203,6 +213,44 @@ const SOFT = {
     return d;
   } },
 
+  dragon: { box: [-54, -36, 54, 40, 104], f(x, y, z) {
+    const X = abs(x);
+    let d = chain(x, y, z, [[0, 8, 19, 20], [0, 3, 38, 15.5], [0, -2, 56, 9.5], [0, -5, 70, 8]], 8);
+    d = blend(d, egg(x, y, z, 0, -7, 28, 13, 12, 21) - 0.7 * max(0, sin(z * 1.05)), 1.5);                           // ridged belly
+    d = blend(d, egg(X, y, z, 16, 3, 14, 9.5, 15, 14), 4); d = blend(d, egg(X, y, z, 17, -14, 4, 6.6, 10, 5), 2.5);
+    for (const o of [-3.6, 0, 3.6]) d = join(d, limb(X, y, z, 17 + o, -21, 3, 17 + o, -26.5, 2, 1.9, 0.8));
+    d = blend(d, chain(X, y, z, [[11, -4, 47, 4.6], [17, -12, 38, 4], [13, -21, 40, 3.4]], 2), 3);
+    // Wings: a leathery sheet between bony fingers
+    const wy = y - 7 - (X - 8) * 0.28, sheet = max(flat(X, z, [[6, 44], [9, 60], [32, 92], [40, 80], [50, 66], [41, 63], [37, 53], [29, 55], [22, 45]]), abs(wy) - 1.5);
+    let w = min(sheet, limb(X, wy, z, 7, 0, 52, 32, 0, 92, 3.4, 2.2)); w = min(w, limb(X, wy, z, 32, 0, 92, 50, 0, 66, 2.2, 1.5), limb(X, wy, z, 32, 0, 92, 37, 0, 53, 2.1, 1.5), limb(X, wy, z, 32, 0, 92, 22, 0, 45, 2.1, 1.5));
+    d = blend(d, w, 2);
+    d = blend(d, chain(x, y, z, [[6, 24, 9, 9], [22, 30, 6.5, 6.5], [35, 20, 5, 5], [38, 2, 4.6, 3.8], [32, -12, 5, 2.8]], 4), 5);
+    d = join(d, max(egg(x, y, z, 29, -19, 6.5, 6, 8, 6.5), abs(x - 29 + (y + 19) * 0.2) - 6));
+    let h = blend(egg(x, y, z, 0, -8, 79, 12, 12.5, 11), egg(x, y, z, 0, -21, 75, 8.6, 11, 7), 5);
+    h = blend(h, egg(X, y, z, 6.5, -13, 87, 4.4, 5, 4.6), 2); h = join(h, ball(X, y, z, 7.6, -17, 86.5, 2.6)); h = join(h, egg(X, y, z, 4, -30, 78.5, 2.4, 2.2, 1.9)); h = carve(h, ball(X, y, z, 4, -32.4, 79, 1), 0.6);
+    h = carve(h, smile(x, y, z, 0, -31, 74.5, 5, 0.9), 0.8);
+    h = join(h, chain(X, y, z, [[6, -3, 87, 3.4], [9.5, 5, 95, 2.3], [9, 11, 101, 1]], 1.5), egg(X, y, z, 12.5, -3, 80, 5, 2.4, 3.6));
+    d = blend(d, h, 4);
+    for (const [sy, sz, r] of [[4, 89, 3], [5.5, 79, 3.4], [6.5, 68, 3.8], [10, 57, 4.4], [16.5, 46, 4.8], [23, 34, 4.8], [28, 22, 4.2]]) d = blend(d, egg(x, y, z, 0, sy, sz, 1.9, r, r), 1);
+    return d;
+  } },
+
+  unicorn: { box: [-26, -58, 26, 52, 116], f(x, y, z) {
+    const X = abs(x);
+    let d = blend(egg(x, y, z, 0, -7, 48, 14.5, 17, 16), egg(x, y, z, 0, 17, 49, 15, 16.5, 16.5), 12);
+    for (const y0 of [-13, 24]) { d = blend(d, chain(X, y, z, [[8, y0, 40, 8], [8.6, y0 - 1, 22, 5.4], [8.6, y0, 8, 5.2]], 3), 4); d = join(d, max(hypot(X - 8.6, y - y0 + 0.5) - 5 - (9 - z) * 0.22, z - 9)); }
+    d = blend(d, chain(x, y, z, [[0, -15, 56, 11.5], [0, -24, 70, 8.6], [0, -28, 82, 8]], 5), 7);
+    let h = blend(egg(x, y, z, 0, -32, 86, 8.8, 11.5, 9), egg(x, y, z, 0, -44, 79.5, 6.6, 7.6, 6.6), 6);
+    h = join(h, ball(X, y, z, 7.4, -36, 88, 2.3)); h = carve(h, ball(X, y, z, 2.8, -51, 81, 1), 0.6);
+    h = blend(h, limb(X, y, z, 5.4, -26, 92, 7, -25, 101, 3.2, 1), 1.5);
+    h = join(h, limb(x, y, z, 0, -36, 92, 0, -45, 113, 3.4, 0.9) - 0.35 * sin(z * 1.7 + atan2(x, y + 40)));
+    d = blend(d, h, 3);
+    // Mane and tail in thick locks
+    for (const [sx, sy, sz, r] of [[0, -31, 96, 4.6], [1.5, -23, 93, 5.4], [-1, -17, 86, 6], [1.5, -13, 77, 6.4], [-1, -8, 68, 6.4], [0, -32, 100, 3]]) d = blend(d, egg(x, y, z, sx, sy, sz, 3.8, r, r * 1.1), 1.4);
+    d = blend(d, chain(x, y, z, [[0, 32, 56, 4.5], [0, 41, 54, 6], [1, 45, 42, 6.6], [0, 43, 30, 5.4], [2, 46, 21, 2.4]], 2.5) - 0.6 * sin(x * 1.6 + z * 0.2), 3);
+    return d;
+  } },
+
   elephant: { box: [-42, -72, 42, 48, 88], f(x, y, z) {
     const X = abs(x);
     let d = egg(x, y, z, 0, 8, 45, 23, 32, 24);
@@ -286,15 +334,22 @@ function rocket(wasm) {
   return r;
 }
 
+const HARD = { robot, rocket, castle: (w) => castle(w, kit(w)), train: (w) => train(w, kit(w)), ship: (w) => ship(w, kit(w)), ufo: (w) => ufo(w, kit(w)) };
+
+// kind, name, starting height, group
 export const FIGURES = [
   ['gnome', 'Garden gnome', 220], ['astronaut', 'Astronaut', 220], ['dinosaur', 'Long-neck dinosaur', 200], ['robot', 'Tin robot', 220],
   ['rocket', 'Rocket', 260], ['cat', 'Sitting cat', 200], ['bear', 'Teddy bear', 200], ['owl', 'Owl on a log', 210],
   ['elephant', 'Elephant', 180], ['octopus', 'Octopus', 180], ['duck', 'Rubber duck', 180], ['snowman', 'Snowman', 220],
+  ['dragon', 'Dragon', 210], ['unicorn', 'Unicorn', 200],
+  ['castle', 'Castle', 200, 'Vehicles and places'], ['ship', 'Pirate ship', 220, 'Vehicles and places'], ['train', 'Steam train', 130, 'Vehicles and places'], ['ufo', 'Flying saucer', 190, 'Vehicles and places'],
 ];
 
-export function buildFigure(wasm, kind, { height, detail = 1 }) {
-  const raw = SOFT[kind] ? sculpt(wasm, SOFT[kind], detail) : { robot, rocket }[kind](wasm);
+// frame (optional) is filled in with where the drawing coordinates ended up, for the colour scheme.
+export function buildFigure(wasm, kind, { height, detail = 1 }, frame) {
+  const raw = SOFT[kind] ? sculpt(wasm, SOFT[kind], detail) : HARD[kind](wasm);
   const solid = raw.decompose().sort((a, b) => b.volume() - a.volume())[0];
   const b = solid.boundingBox(), k = height / (b.max[2] - b.min[2]);
+  if (frame) Object.assign(frame, { x: (b.min[0] + b.max[0]) / 2, y: (b.min[1] + b.max[1]) / 2, z: b.min[2], tall: b.max[2] - b.min[2] });
   return solid.translate(-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]).scale(k);
 }
