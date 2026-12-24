@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grampa 3D</title>
+<meta name="description" content="Model in 3D, split big parts into interlocking pieces, and download them for 3D printing.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Grampa 3D">
+<meta property="og:description" content="Model in 3D, split big parts into interlocking pieces, and download them for 3D printing. Free, and runs in your browser.">
+<meta property="og:url" content="https://dliveoak.github.io/grampa-3d/">
+<meta property="og:image" content="https://dliveoak.github.io/grampa-3d/img/models/falcon.webp">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231d5b4f'/%3E%3Cpath d='M5 7h10v5l5-2v12l-5-2v5H5z' fill='%23f3c544'/%3E%3Cpath d='M17 7h10v18H17v-2l5 2V7l-5 2z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+} }</script>
+</head>
+<body data-tab="model">
+<header>
+  <h1>Grampa 3D</h1>
+  <nav role="tablist" aria-label="Workspace">
+    <button role="tab" id="tab-model" aria-controls="left-model" aria-selected="true" data-tab="model">Model</button>
+    <button role="tab" id="tab-split" aria-controls="left-split" aria-selected="false" data-tab="split">Split for printing</button>
+  </nav>
+  <div class="tools">
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
+    <button id="open">Open STL</button>
+    <button id="save">Download STL</button>
+    <input type="file" id="file" accept=".stl,model/stl" multiple hidden>
+  </div>
+</header>
+
+<main>
+  <aside class="left" id="left-model" role="tabpanel" aria-labelledby="tab-model">
+    <section><h2>Add a shape</h2><div class="shapes" id="shapes"></div>
+      </section>
+    <section><h2>Ready-made models</h2><p class="hint">Car bodies and figurines you can resize, split and print.</p>
+      <button class="wide" id="browse">Browse models</button></section>
+    <section><h2>Cut by drawing</h2><p class="hint">See the model flat from any side and draw the part to remove.</p>
+      <button class="wide" id="start-cut">Draw a cut</button></section>
+    <section><h2>Combine shapes</h2>
+      <p class="hint" id="combine-hint"></p>
+      <div class="stack">
+        <button data-op="union">Join together</button>
+        <button data-op="subtract">Cut from the first</button>
+        <button data-op="intersect">Keep the overlap</button>
+        <button data-op="hull">Wrap in a skin</button>
+      </div></section>
+    <section><h2>Edit</h2>
+      <div class="pair">
+        <button id="duplicate">Duplicate</button><button id="remove">Delete</button>
+        <button id="mirror-x">Mirror X</button><button id="mirror-y">Mirror Y</button>
+        <button id="centre">Centre</button><button id="drop">Drop to mat</button>
+        <button id="separate" class="span">Separate loose parts</button>
+      </div></section>
+  </aside>
+
+  <aside class="left" id="left-cut" aria-label="Cut by drawing" hidden>
+    <section><h2>Cut by drawing: <span id="cut-target"></span></h2></section>
+    <section><h2>Look from</h2>
+      <div class="three">
+        <button data-side="front">Front</button><button data-side="left">Left</button><button data-side="top">Top</button>
+        <button data-side="back">Back</button><button data-side="right">Right</button><button data-side="bottom">Bottom</button>
+      </div>
+      <button data-side="angle">The angle I was looking from</button></section>
+    <section><h2>Draw</h2>
+      <div class="three">
+        <button data-pen="loop">Freehand</button><button data-pen="corners">Corners</button><button data-pen="slice">Slice</button>
+      </div>
+      <p class="hint" id="cut-hint"></p></section>
+    <section><h2>What to cut</h2>
+      <label>The shape I draw <select id="cut-keep"><option value="remove">is cut away</option><option value="keep">is all that stays</option></select></label>
+      <label>How deep <select id="cut-through"><option value="through">All the way through</option><option value="part">Part way, from the surface</option></select></label>
+      <label id="cut-depth-row">Depth in mm <input type="number" id="cut-depth" min="0.1" max="5000" step="any"></label>
+      <label class="check"><input type="checkbox" id="cut-mirror"> Mirror left and right</label></section>
+    <div class="sticky stack">
+      <div class="three"><button id="cut-undo">Undo line</button><button id="cut-clear">Clear</button><button id="cut-done">Done</button></div>
+      <button class="primary wide" id="cut-apply">Cut</button>
+    </div>
+  </aside>
+
+  <aside class="left" id="left-split" role="tabpanel" aria-labelledby="tab-split" hidden>
+    <section><h2>What to split</h2><p id="split-source"></p></section>
+    <section><h2>Your printer</h2>
+      <label>Printer <select id="printer"></select></label>
+      <div class="three" id="bed">
+        <label>Width<input type="number" id="bed-x" min="50" max="2000"></label>
+        <label>Depth<input type="number" id="bed-y" min="50" max="2000"></label>
+        <label>Height<input type="number" id="bed-z" min="50" max="2000"></label>
+      </div></section>
+    <section><h2>Joints</h2>
+      <label>Type <select id="joint">
+        <option value="auto">Best for each seam</option>
+        <option value="dovetail">Dovetail tabs (lock without glue)</option>
+        <option value="peg">Pegs and sockets</option>
+        <option value="dowel">Holes with loose pins</option>
+        <option value="tube">Tubes inside, with pins</option>
+        <option value="none">Flat cuts, no joints</option>
+      </select></label>
+      <p class="hint" id="joint-hint"></p>
+      <label>Gap per side <output id="clear-out"></output><input type="range" id="clearance" min="0.05" max="0.5" step="0.05"></label>
+      <p class="hint">0.2 mm suits most printers. Go up if parts jam, down if they rattle.</p>
+      <label>Joint size <select id="joint-size"><option value="0">Automatic</option><option value="8">Small, 8 mm</option><option value="12">Medium, 12 mm</option><option value="18">Large, 18 mm</option><option value="26">Extra large, 26 mm</option></select></label>
+    </section>
+    <section><h2>Cuts</h2>
+      <label class="check"><input type="checkbox" id="auto" checked> Cut automatically until everything fits</label>
+      <label class="check"><input type="checkbox" id="symmetry" checked> Keep it symmetrical</label>
+      <p class="hint">Mirrors every cut left to right. Arms come off as a matching pair and go back on with pins, even if that makes more pieces.</p>
+      <div id="planes"></div>
+      <div class="three"><button data-plane="0">+ X cut</button><button data-plane="1">+ Y cut</button><button data-plane="2">+ Z cut</button></div>
+    </section>
+    <div class="sticky"><button class="primary wide" id="split">Split into pieces</button></div>
+  </aside>
+
+  <div class="view" id="view">
+    <canvas id="canvas" tabindex="0" aria-label="3D view. Drag to turn, scroll to zoom, right-drag to pan."></canvas>
+    <svg id="cut-layer" class="cut-layer" role="application" aria-label="Drawing area. Drag to draw, scroll to zoom, right-drag to move." hidden></svg>
+    <div class="bar top-right" id="cut-bar" role="group" aria-label="Zoom" hidden><button id="cut-in">Closer</button><button id="cut-out">Farther</button><button id="cut-fit">Fit</button></div>
+    <div class="bar top-left" id="gizmo-bar" role="group" aria-label="Drag handles">
+      <button data-gizmo="translate" aria-pressed="true" title="W">Move</button>
+      <button data-gizmo="rotate" aria-pressed="false" title="E">Turn</button>
+      <button data-gizmo="scale" aria-pressed="false" title="R">Resize</button>
+      <label class="check"><input type="checkbox" id="snap" checked> Snap</label>
+    </div>
+    <div class="bar top-left" id="split-bar" hidden>
+      <button data-mode="explode" aria-pressed="true">Together / apart</button>
+      <button data-mode="plates" aria-pressed="false">On the printer</button>
+      <label class="slide" id="explode-label">Apart <input type="range" id="explode" min="0" max="1" step="0.01" value="0"></label>
+    </div>
+    <div class="bar top-right" id="camera-bar" role="group" aria-label="Camera">
+      <button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="fit" title="F">Fit</button>
+    </div>
+    <div class="empty" id="empty" hidden><p>The mat is empty.</p><p>Add a shape, or drop an STL file here.</p></div>
+    <div class="busy" id="busy" hidden><span id="busy-text"></span><button id="cancel">Cancel</button></div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button id="toast-close" aria-label="Dismiss">Close</button></div>
+  </div>
+
+  <aside class="right" id="right-model">
+    <section><h2>On the mat</h2><ul class="list" id="objects"></ul></section>
+    <section id="props"></section>
+  </aside>
+  <aside class="right" id="right-split" hidden>
+    <div id="results"></div>
+  </aside>
+</main>
+
+<dialog id="library" aria-labelledby="library-title">
+  <form method="dialog">
+    <header><h2 id="library-title">Ready-made models</h2><button value="cancel">Close</button></header>
+    <div id="library-list"></div>
+  </form>
+</dialog>
+<dialog id="sketch">
+  <form method="dialog">
+    <header><h2>Draw an outline</h2><button value="cancel" aria-label="Close">Close</button></header>
+    <p class="hint" id="sketch-hint">Click to place corners. Drag a corner to move it, double-click it to remove it. Small squares are 5 mm.</p>
+    <svg id="sketch-svg" viewBox="-100 -100 200 200" role="img" aria-label="Sketch area, 200 by 200 mm"></svg>
+    <div class="row">
+      <label>Turn it into <select id="sketch-mode"><option value="extrude">A raised shape</option><option value="spin">A spun shape (like a lathe)</option></select></label>
+      <label id="sketch-height-label">Height <input type="number" id="sketch-height" value="20" min="0.5" max="1000" step="0.5"></label>
+      <span class="grow"></span>
+      <button type="button" id="sketch-clear">Clear</button>
+      <button type="button" class="primary" id="sketch-ok">Make shape</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="js/main.js"></script>
+<noscript>Grampa 3D needs JavaScript.</noscript>
+</body>
+</html>

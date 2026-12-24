@@ -1,0 +1,254 @@
+import { loadKernel, toMesh, toSolid } from './core/kernel.js';
+import { SHAPES, buildSketch } from './core/shapes.js';
+import { buildRCBody } from './core/rcbody.js';
+import { MODELS } from './core/library.js';
+import { importSTL, writeSTL, parseSTL, weld } from './core/stl.js';
+import { splitModel, packPlates, bodies, cavityMap } from './core/splitter.js';
+import { carve, tidyStroke, sliceRegion, mirrorLoop, viewFrame, areaOf } from './core/carve.js';
+import { crc32 } from './core/zip.js';
+
+// Each case is independent, so the page hands them out to several background workers at once.
+// This same file is both the page (which collects results) and the worker (which runs cases).
+const isPage = typeof document !== 'undefined';
+const cases = [], run = (name, fn) => cases.push({ name, fn });
+let lines = [], kernel, wasm;
+const say = (t, c = '') => lines.push([t, c]);
+const check = (name, ok, extra = '') => say(`${ok ? 'pass' : 'FAIL'}  ${name}${extra ? '  · ' + extra : ''}`, ok ? 'ok' : 'bad');
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+
+
+// The piece whose bounds match this one's mirror image, allowing for a tab or peg on one side of a centre cut.
+function twinOf(r, piece) {
+  const i = 'XYZ'.indexOf(r.symmetry.axis), lo = [...piece.bounds.min], hi = [...piece.bounds.max];
+  [lo[i], hi[i]] = [2 * r.symmetry.at - hi[i], 2 * r.symmetry.at - lo[i]];
+  return r.pieces.find((q) => [0, 1, 2].every((k) => Math.abs(q.bounds.min[k] - lo[k]) < 18 && Math.abs(q.bounds.max[k] - hi[k]) < 18));
+}
+
+function checkSplit(name, solid, options) {
+  const t0 = performance.now(), before = solid.volume();
+  const r = splitModel(wasm, solid, options, () => {}), ms = Math.round(performance.now() - t0);
+  const types = r.steps.map((s) => `${s.type}×${s.count}`).join(', ');
+  say(`\n${name}: ${r.pieces.length} pieces, ${ms} ms [${types}]`);
+  check('every piece fits the printer', r.pieces.every((p) => p.fits), r.pieces.map((p) => p.size.map(Math.round).join('×')).join('  '));
+  const solids = r.pieces.map((p) => toSolid(wasm, p.mesh));
+  check('every piece is one closed solid', solids.every((s) => s.volume() > 0 && bodies(wasm, s).length === 1), solids.map((s) => s.decompose().map((c) => c.volume().toFixed(3)).join('+')).join('  '));
+  let clash = 0;
+  for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) clash = Math.max(clash, solids[i].intersect(solids[j]).volume());
+  check('no two pieces overlap', clash < 0.05, `${clash.toFixed(4)} mm³`);
+  // Material may only go missing inside the joint clearances.
+  const whole = wasm.Manifold.union(solids), missing = solid.subtract(whole).volume(), added = whole.subtract(solid).volume();
+  check('pieces rebuild the original', missing < before * 0.02 && added < 0.05 + before * 1e-5, `missing ${missing.toFixed(1)}, added ${added.toFixed(3)} of ${before.toFixed(0)} mm³`);
+  check('every joint seats and slides', r.steps.every((s) => s.check.seated && s.check.slides));
+  check('every dovetail locks', r.steps.filter((s) => s.type === 'dovetail').every((s) => s.check.locks));
+  const ids = new Set(r.steps.flatMap((s) => [...s.a, ...s.b]));
+  check('assembly steps cover every piece', r.pieces.length === 1 || ids.size === r.pieces.length);
+  return r;
+}
+
+
+run('shapes', () => {
+  for (const [k, s] of Object.entries(SHAPES)) {
+    const p = Object.fromEntries(Object.entries(s.params).map(([a, b]) => [a, b[1]])), m = s.build(wasm, p);
+    check(`shape ${k}`, m.volume() > 0 && near(m.boundingBox().min[2], 0, 1e-3));
+  }
+  const pts = [[5, 0], [20, 0], [20, 30], [5, 30]];
+  check('sketch extrude', near(buildSketch(wasm, { points: pts, mode: 'extrude', height: 10 }).volume(), 4500, 1));
+  check('sketch spin', near(buildSketch(wasm, { points: pts, mode: 'spin' }).volume(), Math.PI * (400 - 25) * 30, 60));
+});
+
+run('stl', () => {
+  const cube = wasm.Manifold.cube([10, 20, 30], true), mesh = toMesh(cube), bin = writeSTL(mesh);
+  check('binary STL size', bin.byteLength === 84 + 12 * 50);
+  check('binary round trip', near(importSTL(kernel, bin).solid.volume(), 6000, 0.01));
+  const soup = parseSTL(bin);
+  let txt = 'solid test\n';
+  for (let i = 0; i < soup.length; i += 9) txt += `facet normal 0 0 0\nouter loop\n${[0, 3, 6].map((k) => `vertex ${soup[i + k]} ${soup[i + k + 1]} ${soup[i + k + 2]}`).join('\n')}\nendloop\nendfacet\n`;
+  check('text STL', near(importSTL(kernel, new TextEncoder().encode(txt).buffer).solid.volume(), 6000, 0.01));
+  const raw = weld(soup);
+  const holed = { positions: raw.positions, tris: raw.tris.slice(3) };
+  const h = importSTL(kernel, writeSTL(holed)); check('missing triangle is filled', h.watertight && near(h.solid.volume(), 6000, 0.01));
+  const flipped = { positions: raw.positions, tris: raw.tris.slice() }; [flipped.tris[0], flipped.tris[1]] = [flipped.tris[1], flipped.tris[0]];
+  const f = importSTL(kernel, writeSTL(flipped)); check('flipped triangle is fixed', f.watertight && near(f.solid.volume(), 6000, 0.01));
+  const mirrored = writeSTL({ ...mesh, matrix: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1] });
+  check('mirrored export stays right side out', near(importSTL(kernel, mirrored).solid.volume(), 6000, 0.01));
+  let bad = false; try { parseSTL(new TextEncoder().encode('this is certainly not an stl file').buffer); } catch { bad = true; } check('rejects a non-STL file', bad);
+  check('zip checksum', crc32(new TextEncoder().encode('123456789')) === 0xcbf43926);
+});
+
+run('rc body', () => {
+  const t0 = performance.now(), body = buildRCBody(wasm), b = body.boundingBox();
+  check('RC body is one solid', body.volume() > 0 && bodies(wasm, body).length === 1, `${b.max.map((v, i) => (v - b.min[i]).toFixed(0)).join('×')} mm, ${(body.volume() / 1000).toFixed(0)} cm³, ${body.numTri()} triangles, ${Math.round(performance.now() - t0)} ms`);
+  for (const p of [{ open: true }, { wing: false, wall: 2 }, { length: 700, width: 300, height: 190, wall: 4 }]) check(`RC body ${JSON.stringify(p)}`, buildRCBody(wasm, p).volume() > 0);
+});
+run('rc 180', () => { const r = checkSplit('RC body on a 180 mm printer', buildRCBody(wasm), { bed: [180, 180, 180] });
+  check('every seam has joints', r.steps.every((s) => s.count > 0)); });
+run('rc 220', () => checkSplit('RC body on a 220 mm printer', buildRCBody(wasm), { bed: [220, 220, 250] }));
+run('rc 120', () => checkSplit('RC body on a 120 mm printer', buildRCBody(wasm), { bed: [120, 120, 120] }));
+run('rc round trip', () => checkSplit('RC body after STL export and import', importSTL(kernel, writeSTL(toMesh(buildRCBody(wasm)))).solid, { bed: [180, 180, 180] }));
+run('block', () => { const r = checkSplit('Solid block, auto', wasm.Manifold.cube([300, 120, 60], true), { bed: [180, 180, 180] }); check('uses pegs in thick material', r.steps[0].type === 'peg'); });
+run('dowel', () => { const r = checkSplit('Solid block, loose dowels', wasm.Manifold.cube([300, 120, 60], true), { bed: [180, 180, 180], joint: 'dowel' }); check('makes loose pins', r.pins.reduce((s, p) => s + p.count, 0) === r.steps[0].count); });
+run('tabs', () => checkSplit('Solid block, dovetails', wasm.Manifold.cube([300, 120, 60], true), { bed: [180, 180, 180], joint: 'dovetail' }));
+run('plate', () => { const r = checkSplit('Thin plate', wasm.Manifold.cube([400, 300, 3], true), { bed: [180, 180, 180] }); check('uses dovetails in sheet', r.steps.every((s) => s.type === 'dovetail')); });
+run('ball', () => checkSplit('Tilted hollow ball', wasm.Manifold.sphere(130, 96).subtract(wasm.Manifold.sphere(118, 96)).rotate(20, 30, 0), { bed: [180, 180, 180] }));
+run('rod', () => checkSplit('Diagonal rod', wasm.Manifold.cylinder(500, 14, 14, 48).rotate(0, 60, 25), { bed: [180, 180, 180] }));
+run('manual', () => { const r = checkSplit('Cut placed by hand', wasm.Manifold.cube([150, 60, 40], true), { bed: [180, 180, 180], planes: [{ axis: 0, position: 10 }] }); check('obeys the plane', r.steps.length === 1 && near(r.steps[0].position, 10, 1e-6)); });
+for (const t of [3, 4, 6, 10, 60]) run(`flat pegs ${t}`, () => { const r = checkSplit(`Flat ${t} mm plate, pegs`, wasm.Manifold.cube([300, 120, t], true), { bed: [180, 180, 180], joint: 'peg' });
+  check('has at least three pegs', r.steps.every((s) => s.type === 'peg' && s.count >= 3)); check(t < 9 ? 'thin plate uses flat tongues' : 'thick plate uses round pegs', r.steps.every((s) => s.flat === (t < 9 ? s.count : 0))); });
+run('flat pins', () => { const r = checkSplit('Flat 4 mm plate, loose pins', wasm.Manifold.cube([300, 120, 4], true), { bed: [180, 180, 180], joint: 'dowel' }); check('pins are flat', r.pins.every((p) => p.width > p.dia * 2)); });
+run('flat box', () => { const r = checkSplit('Hollow box with 4 mm walls, pegs', wasm.Manifold.cube([300, 120, 80], true).subtract(wasm.Manifold.cube([292, 112, 72], true)), { bed: [180, 180, 180], joint: 'peg' }); check('tongues on all four walls', r.steps[0].flat >= 6); });
+run('flat rc', () => { const r = checkSplit('RC body, pegs', buildRCBody(wasm), { bed: [180, 180, 180], joint: 'peg' }); check('every seam has at least two pegs', r.steps.every((s) => s.type === 'peg' && s.count >= 2)); });
+for (const [kind, m] of Object.entries(MODELS)) run(`model ${kind}`, () => {
+  const p = Object.fromEntries(Object.entries(m.params).map(([k, d]) => [k, d[1]])), s = m.build(wasm, p), b = s.boundingBox();
+  check(`${m.label} is one solid standing on the mat`, bodies(wasm, s).length === 1 && near(b.min[2], 0, 0.01));
+  const r = checkSplit(m.label, s, { bed: [180, 180, 180] });
+  check('came apart into several pieces, each with joints', r.pieces.length > 1 && r.steps.every((x) => x.count > 0));
+  check('its symmetry was found', !!r.symmetry, r.symmetry ? `${r.symmetry.axis}, ${(r.symmetry.score * 100).toFixed(0)}%` : '');
+  if (r.symmetry?.score > 0.97) check('every piece mirrors itself or has a twin', r.pieces.every((x) => twinOf(r, x)));
+});
+const defaultsOf = (m) => Object.fromEntries(Object.entries(m.params).map(([k, d]) => [k, d[1]]));
+run('model robot arms', () => {
+  const robot = MODELS.robot.build(wasm, defaultsOf(MODELS.robot)), r = splitModel(wasm, robot, { bed: [180, 180, 180] });
+  const arms = r.steps.filter((s) => s.type === 'dowel' && s.axis === 'X');
+  check('robot loses both arms', arms.length === 2 && near(arms[0].position, -arms[1].position, 0.01), arms.map((s) => s.position.toFixed(2)).join(' and '));
+  check('arms go on with loose pins', r.pins.reduce((n, p) => n + p.count, 0) === arms[0].count + arms[1].count && arms[0].count === arms[1].count && arms[0].count > 0);
+  const [a, b] = arms.map((s) => toSolid(wasm, r.pieces.find((p) => p.id === (s.a.length < s.b.length ? s.a : s.b)[0]).mesh));
+  const m = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], shared = a.transform(m).intersect(b).volume();
+  check('the arms are mirror images', shared > a.volume() * 0.99 && shared > b.volume() * 0.99, `${(shared / a.volume() * 100).toFixed(2)}%`);
+  check('turning symmetry off gives fewer pieces', splitModel(wasm, robot, { bed: [180, 180, 180], symmetry: false }).pieces.length < r.pieces.length);
+  check('arms follow the chosen joint', splitModel(wasm, robot, { bed: [180, 180, 180], joint: 'peg' }).steps.every((s) => s.type === 'peg'));
+  check('a robot that fits stays whole', splitModel(wasm, robot, { bed: [300, 300, 300] }).pieces.length === 1);
+});
+run('model limb pairs', () => { for (const kind of ['astronaut', 'elephant']) {
+  const r = splitModel(wasm, MODELS[kind].build(wasm, defaultsOf(MODELS[kind])), { bed: [180, 180, 180] });
+  check(`${kind} gives up a pair of limbs`, r.steps.filter((s) => s.type === 'dowel' && s.axis === 'X').length === 2);
+} });
+run('model falcon options', () => { for (const p of [{ open: false }, { trim: false, wall: 2 }, { length: 700, width: 270, height: 180, wall: 4 }]) check(`Falcon ${JSON.stringify(p)}`, MODELS.falcon.build(wasm, p).volume() > 0); });
+run('small', () => check('a small model is left whole', splitModel(wasm, wasm.Manifold.cube(50), {}).pieces.length === 1));
+run('drawn cuts', () => {
+  const cube = wasm.Manifold.cube(40, true), all = { from: -100, to: 100 }, ring = (r, n = 64, cx = 0, cy = 0) => Array.from({ length: n }, (_, i) => [cx + r * Math.cos(2 * Math.PI * i / n), cy + r * Math.sin(2 * Math.PI * i / n)]);
+  const views = { front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 0, 1], bottom: [0, 0, -1] }, disc = areaOf(ring(10)) * 40;
+  for (const [name, out] of Object.entries(views)) {
+    const frame = viewFrame(out), { right: r, up: u, out: o } = frame;
+    const turn = r[0] * (u[1] * o[2] - u[2] * o[1]) - r[1] * (u[0] * o[2] - u[2] * o[0]) + r[2] * (u[0] * o[1] - u[1] * o[0]);
+    check(`hole from the ${name}`, near(turn, 1, 1e-9) && near(64000 - carve(wasm, cube, { loops: [ring(10)], frame, ...all }).volume(), disc, 1));
+  }
+  const front = viewFrame(views.front);
+  // Drawing at the right of the front view must cut at +X, and high on the view at +Z.
+  const corner = carve(wasm, cube, { loops: [[[10, 10], [30, 10], [30, 30], [10, 30]]], frame: front, ...all });
+  check('cuts where it was drawn', near(corner.volume(), 64000 - 10 * 10 * 40, 0.1) && corner.intersect(wasm.Manifold.cube(9).translate(11, 0, 11)).volume() < 0.01);
+  check('either drawing direction works', near(carve(wasm, cube, { loops: [ring(10).reverse()], frame: front, ...all }).volume(), 64000 - disc, 1));
+  check('keep only what was drawn', near(carve(wasm, cube, { loops: [ring(10)], frame: front, ...all, keep: true }).volume(), disc, 1));
+  // The front face is at 20 mm towards the viewer; a 5 mm cut stops 5 mm in.
+  const pocket = carve(wasm, cube, { loops: [ring(10)], frame: front, ...all, depth: 5 });
+  check('part-way cut stops at its depth, on the near side', near(64000 - pocket.volume(), areaOf(ring(10)) * 5, 1) && pocket.slice(0).numContour() === 1 && near(pocket.intersect(wasm.Manifold.cube([40, 20, 40], true).translate(0, 10, 0)).volume(), 32000, 0.1));
+  // A step 10 mm lower than the rest: depth counts from the surface under the drawing, not from the highest point.
+  const step = cube.add(wasm.Manifold.cube([10, 10, 40], true).translate(-15, -25, 0));
+  check('part-way depth starts at the surface under the drawing', near(step.volume() - carve(wasm, step, { loops: [ring(4, 64, 8)], frame: front, ...all, depth: 6 }).volume(), areaOf(ring(4)) * 6, 0.5));
+  const eight = Array.from({ length: 80 }, (_, i) => { const a = 2 * Math.PI * i / 80; return [12 * Math.sin(a), 8 * Math.sin(2 * a)]; });
+  check('a line that crosses itself still cuts cleanly', near(64000 - carve(wasm, cube, { loops: [eight], frame: front, ...all }).volume(), 4 * 12 * 8 * 2 / 3 * 40 / 1, 250));
+  check('overlapping shapes count once', near(64000 - carve(wasm, cube, { loops: [ring(10), ring(10)], frame: front, ...all }).volume(), disc, 1));
+  const slant = carve(wasm, cube, { loops: [ring(5)], frame: viewFrame([1, -1, 1]), ...all });
+  check('works from any angle', slant.volume() < 64000 && slant.volume() > 50000 && slant.genus() === 1);
+  const slab = sliceRegion([[-30, 12], [-10, 12], [10, 12], [30, 12]], [0, 0], 200);
+  check('slice line removes the side away from the middle', near(carve(wasm, cube, { loops: [slab], frame: front, ...all }).volume(), 40 * 40 * 32, 0.5));
+  check('a short slice line runs on to the edges', near(carve(wasm, cube, { loops: [sliceRegion([[-5, 12], [0, 12], [5, 12]], [0, 0], 200)], frame: front, ...all }).volume(), 40 * 40 * 32, 0.5));
+  check('mirrored shapes match', near(64000 - carve(wasm, cube, { loops: [ring(4, 64, 9), mirrorLoop(ring(4, 64, 9), 0)], frame: front, ...all }).volume(), areaOf(ring(4)) * 80, 1));
+  const shaky = ring(20, 400).map(([x, y], i) => [x + 0.15 * Math.sin(i * 7), y + 0.15 * Math.cos(i * 5)]), clean = tidyStroke(shaky, 0.3, true);
+  check('a shaky circle is tidied', clean.length < 120 && near(areaOf(clean), Math.PI * 400, 25), `${shaky.length} points to ${clean.length}`);
+  let refused = 0; for (const loops of [[], [[[0, 0], [0.1, 0], [0, 0.1]]]]) try { carve(wasm, cube, { loops, frame: front, ...all }); } catch { refused++; } check('refuses an empty or tiny drawing', refused === 2);
+});
+run('drawn cut on a model', () => {
+  const robot = MODELS.robot.build(wasm, defaultsOf(MODELS.robot)), hole = Array.from({ length: 40 }, (_, i) => [15 * Math.cos(i * Math.PI / 20), 105 + 12 * Math.sin(i * Math.PI / 20)]);
+  const cut = carve(wasm, robot, { loops: [hole], frame: viewFrame([0, -1, 0]), from: -200, to: 200 });
+  check('robot has a hole right through it', cut.volume() < robot.volume() - 5000 && bodies(wasm, cut).length === 1);
+  const back = importSTL(kernel, writeSTL(toMesh(cut))); check('the cut model exports and re-opens watertight', back.watertight && near(back.solid.volume(), cut.volume(), cut.volume() * 1e-4));
+  checkSplit('Robot with a drawn hole', cut, { bed: [180, 180, 180] });
+});
+// Tubes add material, but only ever on the inside: seen from any side, the model must look the same.
+// Height of the first surface met on a 1 mm grid, looking along axis d from its + side (s = 1) or - side.
+function firstSurface({ positions: p, tris }, d, s, { min, max }) {
+  const u = (d + 1) % 3, v = (d + 2) % 3, U = Math.ceil(max[u] - min[u]), V = Math.ceil(max[v] - min[v]), top = new Float32Array(U * V).fill(-Infinity);
+  for (let i = 0; i < tris.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => { const o = tris[i + k] * 3; return [p[o + u] - min[u] - 0.5137, p[o + v] - min[v] - 0.4871, p[o + d] * s]; });
+    const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); if (Math.abs(area) < 1e-9) continue;
+    for (let x = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0]))); x < U && x <= Math.max(a[0], b[0], c[0]); x++) for (let y = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]))); y < V && y <= Math.max(a[1], b[1], c[1]); y++) {
+      const wb = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / area, wc = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / area;
+      if (wb < 0 || wc < 0 || wb + wc > 1) continue;
+      const z = a[2] + wb * (b[2] - a[2]) + wc * (c[2] - a[2]); if (z > top[x * V + y]) top[x * V + y] = z;
+    }
+  }
+  return top;
+}
+function checkTubes(name, solid, options) {
+  const r = splitModel(wasm, solid, { bed: [180, 180, 180], joint: 'tube', ...options }), pieces = r.pieces.map((p) => toSolid(wasm, p.mesh)), whole = wasm.Manifold.union(pieces);
+  say(`\n${name}: ${r.pieces.length} pieces [${r.steps.map((s) => `${s.type}×${s.count}`).join(', ')}]`);
+  check('every seam has tubes', r.steps.length > 0 && r.steps.every((s) => s.type === 'tube' && s.count >= 2));
+  check('every piece fits, is one solid, and joints seat', r.pieces.every((p) => p.fits) && pieces.every((s) => bodies(wasm, s).length === 1) && r.steps.every((s) => s.check.seated && s.check.slides));
+  let clash = 0; for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) clash = Math.max(clash, pieces[i].intersect(pieces[j]).volume());
+  check('no two pieces overlap', clash < 0.05);
+  const extra = whole.subtract(solid), isInside = cavityMap(toMesh(solid), solid.boundingBox()), lumps = extra.decompose().filter((x) => x.volume() > 5);
+  check('added material is all inside', lumps.length > 0 && lumps.every((x) => { const b = x.boundingBox(); return isInside([0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2)); }), `${lumps.length} tube halves or tubes, ${(extra.volume() / solid.volume() * 100).toFixed(1)}% more material`);
+  // Looking on from above and all four sides, the first surface met must be where it always was. (Through
+  // a window or an open end there was nothing before, and seeing a tube there is fine.)
+  const moved = [[2, 1], [0, 1], [0, -1], [1, 1], [1, -1]].map(([d, s]) => {
+    const a = firstSurface(toMesh(solid), d, s, solid.boundingBox()), b = firstSurface(toMesh(whole), d, s, solid.boundingBox());
+    let n = 0; a.forEach((z, i) => { if (z > -Infinity && b[i] > z + 0.3) n++; }); return n;
+  });
+  check('no outer surface has moved', moved.every((n) => n === 0), `${moved.join(', ')} spots`);
+  // Each pin must slide in its tubes without touching anything.
+  const pins = r.pins.flatMap((g) => g.items.map((it) => toSolid(wasm, it.mesh)));
+  check('one pin per joint, each clear of the walls', pins.length === r.steps.reduce((n, s) => n + s.count, 0) && pins.every((x) => x.intersect(whole).volume() < 0.05), `${pins.length} pins`);
+  return { r, extra, whole };
+}
+run('model tubes in the RC body', () => { const { extra } = checkTubes('RC body with inside tubes', MODELS.rcbody.build(wasm, defaultsOf(MODELS.rcbody))); check('nothing under the rear wing', extra.trimByPlane([0, 0, 1], 95).trimByPlane([-1, 0, 0], 184).volume() < 0.01); });
+run('model tubes in the Falcon', () => checkTubes('Falcon with inside tubes', MODELS.falcon.build(wasm, defaultsOf(MODELS.falcon))));
+run('model tubes in simple shells', () => {
+  checkTubes('Hollow box with tubes', wasm.Manifold.cube([300, 120, 80], true).subtract(wasm.Manifold.cube([294, 114, 74], true)));
+  checkTubes('Pipe with tubes', wasm.Manifold.cylinder(300, 60, 60, 96).subtract(wasm.Manifold.cylinder(310, 56, 56, 96).translate(0, 0, -5)));
+  const { r } = checkTubes('Hollow box, wide gap', wasm.Manifold.cube([300, 120, 80], true).subtract(wasm.Manifold.cube([294, 114, 74], true)), { clearance: 0.4, jointSize: 12 }); check('joint size sets the tube size', near(r.pins[0].dia, 12 - 2 * (0.4 + 1.6), 0.01), `${r.pins[0].dia} mm pins`);
+});
+run('model tubes on solid things', () => {
+  const r = splitModel(wasm, MODELS.robot.build(wasm, defaultsOf(MODELS.robot)), { bed: [180, 180, 180], joint: 'tube' });
+  check('a solid model gets pins in the material instead', r.steps.every((s) => s.type === 'dowel' && s.count > 0) && r.volumeAfter < r.volumeBefore);
+});
+run('memory is released', () => {
+  const heap = () => (wasm.HEAPU8 ?? wasm.HEAP8).length / 1e6, mesh = toMesh(MODELS.robot.build(wasm, defaultsOf(MODELS.robot)));
+  const once = () => { kernel.cleanup(); const s = toSolid(wasm, mesh), r = splitModel(wasm, s, { bed: [180, 180, 180] }); kernel.cleanup(); return [s, r]; };
+  const [source] = once(), first = heap(); for (let i = 0; i < 4; i++) once();
+  check('five splits in a row need no more memory than one', heap() - first < 60, `${Math.round(first)} MB, then ${Math.round(heap())} MB`);
+  const probe = wasm.Manifold.cube(5), made = [probe, probe.transform([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1]), probe.decompose()[0], probe.slice(1), wasm.CrossSection.ofPolygons([[[0, 0], [1, 0], [0, 1]]])];
+  kernel.cleanup(); check('every kind of solid is freed', [source, ...made].every((o) => o.isDeleted()));
+});
+run('pack', () => {
+  const items = Array.from({ length: 9 }, (_, i) => ({ key: i, size: [50, 50, 10] })), r = packPlates(items, [180, 180, 180]);
+  check('nine tiles pack on one plate', r.count === 1);
+});
+
+if (isPage) {
+  const only = new URLSearchParams(location.search).get('only'), todo = cases.map((c, i) => i).filter((i) => !only || cases[i].name.includes(only));
+  const log = document.getElementById('log'), sum = document.getElementById('sum'), slots = new Map(), t0 = performance.now();
+  for (const i of todo) { const d = document.createElement('div'); slots.set(i, d); log.append(d); }
+  // Leave some of the computer free. Whole models take longest, so they go first.
+  const count = Math.min(todo.length, 6, Math.max(1, (navigator.hardwareConcurrency || 4) - 2)), queue = [...todo].sort((a, b) => cases[b].name.startsWith('model') - cases[a].name.startsWith('model'));
+  let pass = 0, fail = 0, left = todo.length;
+  const show = () => { sum.textContent = `${pass} passed, ${fail} failed${left ? `, ${left} of ${todo.length} cases still running` : ` in ${Math.round((performance.now() - t0) / 1000)} s`}`; if (!left) window.__done = { pass, fail }; };
+  const finish = (i, result) => {
+    for (const [t, c] of result) { const d = document.createElement('div'); d.textContent = t; d.className = c; slots.get(i).append(d); if (c === 'ok') pass++; if (c === 'bad') fail++; }
+    left--; show();
+  };
+  show();
+  for (let k = 0; k < count; k++) {
+    const w = new Worker(import.meta.url, { type: 'module' }); let now = null;
+    const next = () => { now = queue.shift() ?? null; if (now === null) w.terminate(); else w.postMessage(now); };
+    w.onmessage = ({ data }) => { if (!data.ready) finish(now, data.lines); next(); };
+    w.onerror = (e) => { finish(now ?? queue.shift(), [[`FAIL  the test worker stopped: ${e.message}`, 'bad']]); w.terminate(); };
+  }
+} else {
+  kernel = await loadKernel(); wasm = kernel.wasm;
+  onmessage = ({ data: i }) => {
+    lines = [];
+    try { cases[i].fn(); } catch (e) { check(cases[i].name, false, e.message); }
+    kernel.cleanup(); postMessage({ lines });
+  };
+  postMessage({ ready: true });
+}

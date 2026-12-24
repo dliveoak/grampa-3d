@@ -1,0 +1,51 @@
+# Grampa 3D
+
+A 3D modelling website for 3D printing. Build or upload a model, split it into interlocking pieces that fit your printer, and download STL files. The demo is a parametric 1/10-scale RC car body.
+
+**Use it online:** https://dliveoak.github.io/grampa-3d/
+
+## Run it on your own computer
+
+Double-click `start.bat`, or:
+
+```
+python serve.py
+```
+
+Then open http://localhost:8080. There is no build step. It needs internet access to load three.js, the Manifold geometry engine (both from jsDelivr, pinned versions) and the fonts. Models stay in the browser; nothing is uploaded to a server. To put it online, copy the folder to any static web host.
+
+## What it does
+
+- **Model**: box, cylinder, sphere, cone, tube, ring, wedge, drawn outlines (raised or spun), move/turn/resize, join, cut, overlap, wrap, mirror, undo. Work is saved in the browser.
+- **Ready-made models**: a 1961 Ford Falcon body, a touring-car body, and twelve figurines (gnome, astronaut, dinosaur, robot, rocket, cat, bear, owl, elephant, octopus, duck, snowman). All are original, resizable, and downloadable as STL. To add one, see `js/core/library.js`.
+- **Cut by drawing**: look at the model flat from any side, draw freehand, with corners, or as a slice line, and remove that shape through the whole model or to a set depth. Can mirror the drawing, or keep only what was drawn. Scroll to zoom, right-drag to move, `Enter` to cut, `Esc` to back out. Geometry is in `js/core/carve.js`.
+- **STL**: opens binary and text files, repairs flipped or duplicate triangles and simple holes, exports binary STL in mm.
+- **Split**: pick a printer and joint type. You get the pieces, a print-plate layout, an ordered assembly guide, and a ZIP of STLs.
+
+Shortcuts: `W` `E` `R` move/turn/resize, `F` fit view, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D` duplicate, `Delete`, Shift-click to select several.
+
+## How the splitting works (`js/core/splitter.js`)
+
+1. **Recursive cutting.** Any piece that does not fit the printer (in any of its six axis-aligned poses) is cut by a plane, then each half is checked again. The cuts form a tree, and reading it backwards gives an assembly order that always works.
+2. **Choosing the plane.** Up to 97 positions per axis are scored on pieces needed, seam size, balance, whether it slices off stray bits, and whether the plane would slice an existing joint. The best 14 get a real joint layout and the winner is the one with the strongest joints.
+3. **Dovetails.** The cut is a jigsaw-shaped curtain extruded along the assembly direction. Because one curtain shapes both sides, the halves can always slide together. A column map (wall thickness and layer count seen along that direction) finds where the wall is continuous enough for a tab.
+4. **Pegs and pins.** Round pegs go in material about 10 mm thick or more; thinner walls get flat tongues that run along the wall, like biscuit joints. The cross-section is overlapped at several depths, then shrunk by the peg's radius, gap and minimum wall, which leaves exactly the places a socket is safe. Connectors are spread as far apart as that area allows; a lone round peg is hexagonal so it cannot twist. Walls too thin for a tongue (under about 2.7 mm at a 0.2 mm gap) fall back to dovetails.
+5. **Tubes inside, with pins.** For hollow shells such as car bodies. Short tubes are built onto the inside wall on both sides of each cut, with a foot that keeps them attached where the wall slopes, and a loose pin runs through each pair. To tell inside from outside, the surface is marked on a coarse 3D grid and every cell looks out in 26 directions. Anything that would poke through the wall is trimmed away, and a tube is refused if its bore could reach the outside. Joint size sets the tube's outer diameter. Solid models have no inside wall, so there the pins go into the material.
+6. **Symmetry.** The splitter compares how thick the model is either side of each upright plane to find where it mirrors. Cuts across that plane go dead centre or in mirrored pairs, and a pair of twin pieces always gets the same cuts and joints: the second twin is flipped onto the first, cut, and flipped back. Side limbs with a narrow neck (arms, ears) come off first as a pair and go back on with pins. Untick **Keep it symmetrical** for the fewest pieces.
+7. **Fit check.** Each joint is tested on the finished geometry: no overlap when seated, none at sampled positions along the slide, and dovetails must collide when pulled straight apart.
+
+## Limits
+
+- The Falcon is modelled by eye from published dimensions and photographs, not from factory drawings. Check wheelbase and body-post positions against your chassis.
+- Inside tubes stick into the hollow by about 9 mm. On an RC body, check that they clear the wheels and chassis; you can move a cut by hand if not.
+- After a drawn cut, a ready-made model loses its shape settings (length, wall and so on), because it is no longer that shape. Undo brings them back.
+- Only limbs with a real neck come off. Arms that melt into the body, like the teddy bear's, stay on. Models that already fit the printer are left whole.
+- Cuts are flat and square to the X, Y and Z axes. Turn the model first if you want a slanted cut.
+- On thin shells, near-vertical side walls meet edge to edge; the dovetails sit in the roof, bonnet and bottom lip. Glue helps there.
+- In 3 mm walls a tongue is only about 1 mm thick. It lines the pieces up and gives glue a grip, but dovetails or thicker walls are stronger.
+- The fit check is geometric. Print two small neighbouring pieces first to tune the gap for your printer.
+- STLs with badly broken surfaces can be viewed but not split.
+
+## Tests
+
+With the server running, open http://localhost:8080/tests.html. Cases run side by side in the background; add `?only=falcon` to run part of it.
