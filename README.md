@@ -20,6 +20,7 @@ Then open http://localhost:8080. There is no build step. It needs internet acces
 - **Ready-made models**: a 1961 Ford Falcon body, a touring-car body, fourteen figurines (gnome, astronaut, dinosaur, dragon, unicorn, robot, rocket and more), a castle, a pirate ship, a steam train and a flying saucer. All are original, resizable, and downloadable as STL. To add one, see `js/core/library.js`.
 - **Brick set**: rebuilds the model from LEGO-style bricks, checks that every brick is held by its studs, and makes a parts list, step-by-step instructions and printable bricks. Code is in `js/core/bricks.js`; color schemes are in `js/core/paint.js`.
 - **Cut by drawing**: look at the model flat from any side, draw freehand, with corners, or as a slice line, and remove that shape through the whole model or to a set depth. Can mirror the drawing, or keep only what was drawn. Scroll to zoom, right-drag to move, `Enter` to cut, `Esc` to back out. Geometry is in `js/core/carve.js`.
+- **Text and pictures**: type words or open a PNG, JPG or SVG, then click a model to add the shape raised or cut in. It follows curved surfaces, can be nudged and turned, and can go on the opposite side as well. Or make it into a sign, name plate or key ring. Everything is drawn to a canvas and traced (`js/core/trace.js`), then fitted to the surface (`js/core/decal.js`); the controls are in `js/marker.js`.
 - **STL**: opens binary and text files, repairs flipped or duplicate triangles and simple holes, exports binary STL in mm.
 - **Split**: pick a printer and joint type. You get the pieces, a print-plate layout, an ordered assembly guide, and a ZIP of STLs.
 
@@ -62,6 +63,10 @@ Shortcuts: `W` `E` `R` move/turn/resize, `F` fit view, `Ctrl+Z` / `Ctrl+Y`, `Ctr
 
 Printed bricks use the standard 8 mm pitch, 9.6 mm height and 4.8 mm studs. LEGO® is a trademark of the LEGO Group, which does not sponsor or endorse this project.
 
+## What comes next
+
+See [PLAN.md](PLAN.md).
+
 ## Tests
 
-With the server running, open http://localhost:8080/tests.html. Cases run side by side in the background; add `?only=falcon` to run part of it.
+With the server running, open http://localhost:8080/tests.html. Cases run side by side in the background; add `?only=falcon` to run part of it, or `?only=falcon,signs` for several parts.

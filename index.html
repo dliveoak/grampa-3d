@@ -46,6 +46,8 @@
       <button class="wide bricky" id="to-bricks">Turn into a brick set</button></section>
     <section><h2>Cut by drawing</h2><p class="hint">See the model flat from any side and draw the part to remove.</p>
       <button class="wide" id="start-cut">Draw a cut</button></section>
+    <section><h2>Text and pictures</h2><p class="hint">Put names, numbers and logos on a model, or make signs and key rings.</p>
+      <button class="wide" id="start-mark">Add text or a picture</button></section>
     <section><h2>Combine shapes</h2>
       <p class="hint" id="combine-hint"></p>
       <div class="stack">
@@ -85,6 +87,40 @@
       <div class="three"><button id="cut-undo">Undo line</button><button id="cut-clear">Clear</button><button id="cut-done">Done</button></div>
       <button class="primary wide" id="cut-apply">Cut</button>
     </div>
+  </aside>
+
+  <aside class="left" id="left-mark" aria-label="Text and pictures" hidden>
+    <section><h2>Text and pictures</h2>
+      <div class="pair"><button data-mark="text">Text</button><button data-mark="picture">Picture</button></div>
+      <div class="stack" id="mark-text-row">
+        <label>Words <textarea id="mark-text" rows="2" maxlength="300"></textarea></label>
+        <label>Lettering <select id="mark-font"></select></label>
+        <label>Height of capitals (mm) <input type="number" id="mark-cap" min="2" max="500" step="any"></label>
+      </div>
+      <div class="stack" id="mark-picture-row">
+        <button id="mark-open">Open a picture</button><input type="file" id="mark-file" accept="image/*" hidden>
+        <p class="hint">PNG, JPG or SVG. Simple logos and drawings work best. The picture stays on your computer.</p>
+        <label>Use <select id="mark-ink"><option value="auto">Best guess</option><option value="dark">The dark parts</option><option value="light">The light parts</option><option value="solid">Everything but the clear background</option></select></label>
+        <label>How much to include <input type="range" id="mark-level" min="0.05" max="0.95" step="0.01"></label>
+        <label>Width (mm) <input type="number" id="mark-width" min="3" max="1000" step="any"></label>
+      </div>
+      <canvas id="mark-preview" width="468" height="200" role="img" aria-label="Preview of the shape"></canvas>
+      <p class="hint" id="mark-size"></p></section>
+    <section><h2>How it looks</h2>
+      <div class="pair"><button data-relief="raised">Raised</button><button data-relief="cut">Cut in</button></div>
+      <label><span id="mark-depth-label"></span> <input type="number" id="mark-depth" min="0.1" max="50" step="any"></label></section>
+    <section><h2>Put it on a model</h2>
+      <p class="hint" id="mark-hint"></p>
+      <div class="three"><button data-face="front">Front</button><button data-face="left">Left</button><button data-face="top">Top</button><button data-face="back">Back</button><button data-face="right">Right</button><button data-face="bottom">Bottom</button></div>
+      <div class="three" id="mark-nudge"><label>Across<input type="number" id="mark-dx" step="any"></label><label>Up<input type="number" id="mark-dy" step="any"></label><label>Turn °<input type="number" id="mark-turn" min="-360" max="360" step="any"></label></div>
+      <label class="check"><input type="checkbox" id="mark-both"> Same on the opposite side</label>
+      <button class="primary wide" id="mark-apply">Add to the model</button></section>
+    <section><h2>Or make it on its own</h2>
+      <label>Base <select id="mark-base"><option value="plate">Rounded plate</option><option value="outline">Follows the outline</option><option value="none">No base</option></select></label>
+      <div class="pair" id="mark-base-row"><label>Thickness<input type="number" id="mark-thick" min="0.4" max="100" step="any"></label><label>Border<input type="number" id="mark-margin" min="0.5" max="200" step="any"></label></div>
+      <label class="check" id="mark-ring-row"><input type="checkbox" id="mark-ring"> Hole for a key ring</label>
+      <button class="wide" id="mark-sign">Make a sign or key ring</button></section>
+    <div class="sticky"><button class="wide" id="mark-done">Done</button></div>
   </aside>
 
   <aside class="left" id="left-split" role="tabpanel" aria-labelledby="tab-split" hidden>

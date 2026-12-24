@@ -9,6 +9,8 @@ import { brickify, brickPart, brickSolid, layoutPlates, fitTest, FIT_LEVELS, TES
 import { booklet, looseNote } from './core/booklet.js';
 import { FRAMES, colorName } from './core/paint.js';
 import { buildFigure, FIGURES } from './core/figurines.js';
+import { inkOf, bestLevel, traceInk, toSize } from './core/trace.js';
+import { applyDecal, signOf } from './core/decal.js';
 import { crc32 } from './core/zip.js';
 
 // Each case is independent, so the page hands them out to several background workers at once.
@@ -256,6 +258,81 @@ run('model screws in simple shapes', () => {
   for (const t of [3, 6]) { const { extra } = checkScrews(`Flat ${t} mm sheet`, Manifold.cube([300, 120, t], true)); check('overlaps are under the sheet', extra.volume() > 100 && extra.boundingBox().max[2] < t / 2 + 0.01); }
   for (const t of [10, 16, 22, 30, 60]) { const { extra } = checkScrews(`Solid ${t} mm slab`, Manifold.cube([300, 120, t], true)); check('nothing sticks out', extra.volume() < 0.05); }
 });
+/* ----- text and pictures ----- */
+// A picture made from a formula: shade(x, y) gives the ink, 0 to 1, averaged over each pixel.
+function paint(width, height, inked, { see = false } = {}) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    let a = 0; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) a += inked(x + (i + 0.5) / 4, y + (j + 0.5) / 4) ? 1 / 16 : 0;
+    const o = (y * width + x) * 4, g = see ? 60 : 255 - a * 235; data[o] = data[o + 1] = data[o + 2] = g; data[o + 3] = see ? a * 255 : 255;
+  }
+  return { data, width, height };
+}
+const areaOfLoops = (loops) => wasm.CrossSection.ofPolygons(loops, 'EvenOdd').area();
+function letters(text, tall) {
+  const c = new OffscreenCanvas(1400, 420), g = c.getContext('2d'); g.font = '700 260px Arial, sans-serif'; g.textAlign = 'center'; g.fillText(text, 700, 320);
+  return toSize(traceInk(inkOf(g.getImageData(0, 0, 1400, 420), 'solid'), 0.5, 0.25), { scale: tall / g.measureText('H').actualBoundingBoxAscent });
+}
+run('trace', () => {
+  const disc = (r, x0 = 60, y0 = 60) => (x, y) => Math.hypot(x - x0, y - y0) < r, one = (pic, kind) => { const ink = inkOf(pic, kind); return traceInk(ink, bestLevel(ink)); };
+  const round = one(paint(120, 120, disc(40))), off = Math.max(...round[0].map(([x, y]) => Math.abs(Math.hypot(x - 60, y - 60) - 40)));
+  check('a disc traces as one round loop', round.length === 1 && off < 0.25 && near(areaOfLoops(round), Math.PI * 1600, 30), `off by ${off.toFixed(2)} px at most`);
+  const ring = one(paint(120, 120, (x, y) => disc(40)(x, y) && !disc(20)(x, y))); check('a ring keeps its hole', ring.length === 2 && near(areaOfLoops(ring), Math.PI * 1200, 40));
+  check('up is up', (() => { const l = one(paint(60, 60, (x, y) => x > 10 && x < 20 && y > 5 && y < 15)); return Math.min(...l[0].map((p) => p[1])) > 40; })());
+  check('a shape cut off by the edge still closes', near(areaOfLoops(one(paint(80, 80, (x) => x < 30))), 2400, 90));
+  check('a clear background is noticed', inkOf(paint(60, 60, disc(20, 30, 30), { see: true })).kind === 'solid' && inkOf(paint(60, 60, disc(20, 30, 30))).kind === 'dark');
+  const pale = one(paint(120, 120, disc(40)), 'light'); check('light parts can be used instead', near(areaOfLoops(pale), 14400 - Math.PI * 1600, 60));
+  const board = one(paint(96, 96, (x, y) => (Math.floor(x / 12) + Math.floor(y / 12)) % 2 === 0)); check('touching corners do not break it', near(areaOfLoops(board), 4608, 160), `${board.length} loops`);
+  const sized = toSize(ring, { width: 50 }); check('scales to the width asked for, centered', near(sized.width, 50, 1e-6) && near(Math.min(...sized.loops.flat().map((p) => p[0])), -25, 1e-6));
+  check('a blank picture gives nothing', traceInk(inkOf(paint(40, 40, () => false)), 0.5).length === 0);
+});
+const SQUARE = [[[-5, -5], [5, -5], [5, 5], [-5, 5]]], TOP = { right: [1, 0, 0], up: [0, 1, 0], out: [0, 0, 1] }, FRONT = { right: [1, 0, 0], up: [0, 0, 1], out: [0, -1, 0] };
+run('decal basics', () => {
+  const { Manifold } = wasm, box = Manifold.cube([60, 40, 20], true), on = (solid, spots, mode, depth, loops = SQUARE) => applyDecal(wasm, solid, { loops, spots, mode, depth });
+  const up = on(box, [{ point: [0, 0, 10], ...TOP }], 'raised', 1.5), down = on(box, [{ point: [0, 0, 10], ...TOP }], 'cut', 1.5);
+  check('raised adds exactly its own volume', near(up.solid.volume() - box.volume(), 150, 0.01) && near(up.solid.boundingBox().max[2], 11.5, 1e-4) && up.notes.parts === 1);
+  check('cut in removes exactly its own volume', near(box.volume() - down.solid.volume(), 150, 0.01) && !down.notes.through && down.notes.covered > 0.999);
+  const both = on(box, [{ point: [10, -20, 0], ...FRONT }, { point: [10, 20, 0], right: [-1, 0, 0], up: [0, 0, 1], out: [0, 1, 0] }], 'raised', 2); check('two sides at once', near(both.solid.volume() - box.volume(), 400, 0.01) && near(both.solid.boundingBox().min[1], -22, 1e-3) && near(both.solid.boundingBox().max[1], 22, 1e-3));
+  const edge = on(box, [{ point: [30, 0, 10], ...TOP }], 'raised', 1); check('trimmed at the edge, and says so', near(edge.solid.volume() - box.volume(), 50, 0.05) && near(edge.notes.covered, 0.5, 0.01) && near(edge.solid.boundingBox().max[0], 30, 1e-4));
+  const step = Manifold.union(box, Manifold.cube([20, 40, 60]).translate(12, -20, -10)), wall = on(step, [{ point: [5, 0, 10], ...TOP }], 'cut', 1); check('beside a tall wall nothing inside the wall is touched', near(step.volume() - wall.solid.volume(), 100, 1) && wall.notes.parts === 1, (step.volume() - wall.solid.volume()).toFixed(2));
+  // A round can: the lettering must stand the same height off the surface everywhere.
+  const can = Manifold.cylinder(80, 30, 30, 256), wide = [[[-20, -6], [20, -6], [20, 6], [-20, 6]]], wrap = on(can, [{ point: [0, -30, 40], ...FRONT }], 'raised', 1);
+  const far = toMesh(wrap.solid).positions; let reach = 0; for (let i = 0; i < far.length; i += 3) reach = Math.max(reach, Math.hypot(far[i], far[i + 1])); check('follows a round surface', near(reach, 31, 0.03) && wrap.notes.covered > 0.99 && wrap.notes.parts === 1 && near(wrap.solid.volume() - can.volume(), 100, 1), `${reach.toFixed(2)} mm from the middle`);
+  check('wide shape on a can', on(can, [{ point: [0, -30, 40], ...FRONT }], 'cut', 1, wide).notes.parts === 1);
+  // Thin shells: nothing may appear on, or be cut from, the far wall or the inside.
+  const shell = Manifold.cube([60, 60, 60], true).subtract(Manifold.cube([57, 57, 57], true)), out = on(shell, [{ point: [0, 0, 30], ...TOP }], 'raised', 3), bite = on(shell, [{ point: [0, 0, 30], ...TOP }], 'cut', 0.8), hole = on(shell, [{ point: [0, 0, 30], ...TOP }], 'cut', 2);
+  check('raised on a thin wall, deeper than the wall', near(out.solid.volume() - shell.volume(), 300, 0.1) && out.notes.parts === 1, (out.solid.volume() - shell.volume()).toFixed(2));
+  check('cut into a thin wall', near(shell.volume() - bite.solid.volume(), 80, 0.1) && !bite.notes.through); check('says when a cut goes right through', hole.notes.through && near(shell.volume() - hole.solid.volume(), 150, 0.1));
+  const tilt = box.rotate(20, 35, 10); check('works at any angle', (() => { const m = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((v) => { const s = Manifold.cube(1e-3, true).translate(v).rotate(20, 35, 10).boundingBox(); return s.min.map((x, i) => (x + s.max[i]) / 2); }).map((v) => { const l = Math.hypot(...v); return v.map((x) => x / l); }); const r = on(tilt, [{ point: m[2].map((x) => x * 10), right: m[0], up: m[1], out: m[2] }], 'raised', 1); return near(r.solid.volume() - tilt.volume(), 100, 0.1) && r.notes.parts === 1; })());
+  let bad = 0; for (const f of [() => on(box, [{ point: [0, 0, 10], ...TOP }], 'raised', 0), () => on(box, [{ point: [500, 0, 10], ...TOP }], 'raised', 1), () => on(box, [{ point: [0, 0, 10], ...TOP }], 'raised', 1, [])]) try { f(); } catch { bad++; } check('impossible requests are refused', bad === 3);
+});
+run('model decals on models', () => {
+  const word = letters('42', 14); check('lettering has the height asked for', near(word.height, 14, 0.6) && word.loops.length >= 3, `${word.width.toFixed(1)} × ${word.height.toFixed(1)} mm, ${word.loops.length} loops, ${word.loops.flat().length} points`);
+  // Finds the outer surface looking from a side through a point, as a click would.
+  const spot = (solid, d, s, x) => { const { positions: p, tris } = toMesh(solid), u = (d + 1) % 3, v = (d + 2) % 3; let best = null;
+    for (let i = 0; i < tris.length; i += 3) { const [a, b, c] = [0, 1, 2].map((k) => { const o = tris[i + k] * 3; return [p[o], p[o + 1], p[o + 2]]; }), area = (b[u] - a[u]) * (c[v] - a[v]) - (b[v] - a[v]) * (c[u] - a[u]); if (Math.abs(area) < 1e-9) continue;
+      const wb = ((x[u] - a[u]) * (c[v] - a[v]) - (x[v] - a[v]) * (c[u] - a[u])) / area, wc = ((b[u] - a[u]) * (x[v] - a[v]) - (b[v] - a[v]) * (x[u] - a[u])) / area; if (wb < 0 || wc < 0 || wb + wc > 1) continue;
+      const q = [0, 1, 2].map((k) => a[k] + wb * (b[k] - a[k]) + wc * (c[k] - a[k])); if (!best || q[d] * s > best[d] * s) best = q; }
+    return best; };
+  const car = MODELS.rcbody.build(wasm, defaultsOf(MODELS.rcbody)), hood = spot(car, 2, 1, [150, 0.3, 0]), door = spot(car, 1, -1, [0.3, 0, 45]);
+  for (const mode of ['raised', 'cut']) for (const [name, s] of [['hood', { point: hood, ...TOP }], ['door', { point: door, ...FRONT }]]) {
+    const r = applyDecal(wasm, car, { loops: word.loops, spots: [s], mode, depth: 1 }), dv = Math.abs(r.solid.volume() - car.volume()), ink = areaOfLoops(word.loops);
+    check(`${mode} number on the ${name}`, r.notes.parts === 1 && !r.notes.through && r.notes.covered > 0.97 && near(dv, ink, ink * 0.12), `${dv.toFixed(0)} of ${ink.toFixed(0)} mm³, ${JSON.stringify(r.notes)}`);
+    if (mode === 'raised' && name === 'door') { const back = importSTL(kernel, writeSTL(toMesh(r.solid))); check('exports and re-opens watertight', back.watertight && near(back.solid.volume(), r.solid.volume(), 1)); checkSplit('RC body with a number', r.solid, { bed: [180, 180, 180] }); }
+  }
+  // Cutting across the grille slats at a slant leaves crumbs, which must not end up as loose parts.
+  const nose = spot(car, 0, 1, [0, -30, 30]), star = applyDecal(wasm, car, { loops: letters('X*8', 25).loops, spots: [{ point: nose, right: [0, 1, 0], up: [0, 0, 1], out: [1, 0, 0] }], mode: 'cut', depth: 1 }); check('no crumbs after cutting across the grille', star.notes.parts === 1 && star.solid.volume() < car.volume(), JSON.stringify(star.notes));
+  for (const kind of ['rocket', 'robot', 'gnome']) { const s = MODELS[kind].build(wasm, defaultsOf(MODELS[kind])), z = s.boundingBox().max[2] * 0.42, p = spot(s, 1, -1, [0.3, 0, z]), small = letters('A1', 8), r = applyDecal(wasm, s, { loops: small.loops, spots: [{ point: p, ...FRONT }], mode: 'raised', depth: 1 }); check(`letters on the ${kind}`, r.notes.parts === 1 && r.solid.volume() > s.volume(), `${(r.notes.covered * 100).toFixed(0)}% on the surface`); }
+});
+run('signs', () => {
+  const word = letters('Team 42', 12), area = areaOfLoops(word.loops), sign = (how) => signOf(wasm, { loops: word.loops, ...how });
+  const plate = sign({ base: 'plate' }), b = plate.solid.boundingBox(); check('a plate with raised letters is one part', plate.notes.parts === 1 && near(b.max[2] - b.min[2], 5, 1e-4) && near(b.max[0] - b.min[0], word.width + 10, 0.01));
+  const cut = sign({ base: 'plate', mode: 'cut', depth: 1 }); check('letters can be cut into the plate', cut.notes.parts === 1 && near(cut.solid.boundingBox().max[2], 3, 1e-4) && near(plate.solid.volume() - cut.solid.volume(), area * 3, area * 0.02));
+  for (const ring of [false, true]) { const s = sign({ base: 'outline', margin: 2, ring }); check(`a base that follows the outline is one part${ring ? ', with a key ring hole' : ''}`, s.notes.parts === 1 && s.solid.genus() === (ring ? 1 : 0), `genus ${s.solid.genus()}`); }
+  check('without a base the letters are loose', sign({ base: 'none' }).notes.parts >= 6);
+  let bad = false; try { sign({ base: 'plate', mode: 'cut', depth: 3 }); } catch { bad = true; } check('a cut deeper than the base is refused', bad);
+  check('thin lines are noticed', signOf(wasm, { loops: [[[0, 0], [20, 0], [20, 0.4], [0, 0.4]]] }).notes.thin > 0.9 && plate.notes.thin < 0.05);
+});
 // Checks a brick set from scratch, without trusting the builder's own bookkeeping.
 function checkSet(name, set) {
   const at = new Map(), key = (x, y, z) => `${x},${y},${z}`; let clash = 0, outside = 0, odd = 0;
@@ -355,7 +432,7 @@ run('pack', () => {
 });
 
 if (isPage) {
-  const only = new URLSearchParams(location.search).get('only'), todo = cases.map((c, i) => i).filter((i) => !only || cases[i].name.includes(only));
+  const only = new URLSearchParams(location.search).get('only'), todo = cases.map((c, i) => i).filter((i) => !only || only.split(",").some((t) => cases[i].name.includes(t)));
   const log = document.getElementById('log'), sum = document.getElementById('sum'), slots = new Map(), t0 = performance.now();
   for (const i of todo) { const d = document.createElement('div'); slots.set(i, d); log.append(d); }
   // Leave some of the computer free. Whole models take longest, so they go first.

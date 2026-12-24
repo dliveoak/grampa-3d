@@ -142,7 +142,7 @@ export class Viewport {
     canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; this.gizmoUsed = false; }, true);
     canvas.addEventListener('pointerup', (e) => {
       if (!down || e.button !== 0 || this.gizmoUsed || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
-      onPick(this.pick(e), e.shiftKey || e.ctrlKey || e.metaKey);
+      onPick(this.pick(e), e.shiftKey || e.ctrlKey || e.metaKey, e);
     });
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.resize(); this.setFloor(500, 400);
@@ -202,6 +202,35 @@ export class Viewport {
     return hit.object.userData.id ?? null;
   }
 
+  /* ----- finding a spot on a model, for text and pictures ----- */
+  rayAt(e) {
+    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
+    return [ray.ray.origin.toArray(), ray.ray.direction.toArray()];
+  }
+  // First surface met from `from` heading `dir`: { id, point, normal }, or null. Only looks at object `id` if given.
+  cast(from, dir, id = null) {
+    const d = new THREE.Vector3(...dir).normalize(), ray = new THREE.Raycaster(new THREE.Vector3(...from), d), list = [];
+    for (const [k, m] of this.items) if (m.visible && (id === null || k === id)) { m.updateMatrixWorld(true); list.push(m); }
+    const hit = ray.intersectObjects(list, false)[0]; if (!hit) return null;
+    const n = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize(); if (n.dot(d) > 0) n.negate();
+    return { id: hit.object.userData.id, point: hit.point.toArray(), normal: n.toArray() };
+  }
+  // Looks at the model from direction `out`, a little to one side so depth still shows.
+  lookAlong(out) { this.view(null, Math.abs(out[2]) > 0.5 ? [out[0], out[1] - 0.35, out[2]] : [out[0] + out[1] * 0.3, out[1] - out[0] * 0.3, 0.3]); }
+  cameraUp() { return new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).toArray(); }
+  // See-through pictures of where shapes will go. spots: [{ point, right, up, out }]; picture is a canvas, w × h mm.
+  showGhosts(spots, picture, w, h) {
+    if (!this.ghosts) { this.ghosts = new THREE.Group(); this.scene.add(this.ghosts); }
+    for (const g of this.ghosts.children) { g.material.dispose(); g.geometry.dispose(); } this.ghosts.clear();
+    if (picture !== this.ghostPicture) { this.ghostMap?.dispose(); this.ghostPicture = picture; this.ghostMap = picture ? new THREE.CanvasTexture(picture) : null; if (this.ghostMap) this.ghostMap.colorSpace = THREE.SRGBColorSpace; }
+    for (const s of spots) {
+      const v = (a) => new THREE.Vector3(...a), m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: this.ghostMap, transparent: true, opacity: 0.85, depthTest: false }));
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v(s.right), v(s.up), v(s.out))); m.position.copy(v(s.point)).addScaledVector(v(s.out), 0.3); m.renderOrder = 5; this.ghosts.add(m);
+    }
+    this.draw();
+  }
+
   makeMesh(mesh, color, matrix) {
     const { geometry, edges } = drawable(mesh);
     const m = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, side: THREE.DoubleSide }));
@@ -240,9 +269,9 @@ export class Viewport {
     return box;
   }
 
-  view(name = 'fit') {
+  view(name = 'fit', along = null) {
     const box = this.contentBox(), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-    const dir = { iso: [0.62, -0.68, 0.5], top: [0, -0.001, 1], front: [0, -1, 0.02], side: [1, 0, 0.02] }[name];
+    const dir = { iso: [0.62, -0.68, 0.5], top: [0, -0.001, 1], front: [0, -1, 0.02], side: [1, 0, 0.02] }[name] ?? along;
     const d = dir ? new THREE.Vector3(...dir) : this.camera.position.clone().sub(this.orbit.target); d.normalize();
     // Smallest distance that keeps every corner of the box inside the frame.
     const up = new THREE.Vector3(0, 0, 1), right = new THREE.Vector3().crossVectors(up, d).normalize(), top = new THREE.Vector3().crossVectors(d, right);

@@ -7,6 +7,7 @@ import { packPlates } from './core/splitter.js';
 import { openSketch } from './sketch.js';
 import { loadState, saveState } from './storage.js';
 import { createCutter } from './cutter.js';
+import { createMarker } from './marker.js';
 import { createBrickset } from './brickset.js';
 
 const $ = (id) => document.getElementById(id);
@@ -73,7 +74,8 @@ let tab = 'model', gizmo = 'translate', keepRatio = true;
 const split = { printer: 'mini', bed: [180, 180, 180], joint: 'auto', clearance: 0.2, jointSize: 0, auto: true, symmetry: true, planes: [], result: null, from: '', colors: [], mode: 'explode', explode: 0, step: null, picked: null, flat: true };
 
 const viewport = new Viewport($('canvas'), {
-  onPick: (id, add) => {
+  onPick: (id, add, e) => {
+    if (tab === 'model' && marker.active) return marker.click(e);
     if (tab === 'split') { if (split.result) { split.picked = split.picked === id ? null : id; render(); document.querySelector('.piece.on')?.scrollIntoView({ block: 'nearest' }); } return; }
     if (tab === 'model') select(id, add);
   },
@@ -132,7 +134,7 @@ async function setParam(o, key, value) {
   if (r) update(o.id, { params, mesh: r.mesh }); else render();
 }
 async function openFiles(files) {
-  cutter.stop();
+  cutter.stop(); marker.stop();
   for (const file of files) {
     if (!/\.stl$/i.test(file.name)) { toast(`${file.name} is not an STL file.`, true); continue; }
     const r = await working(`Opening ${file.name}…`, async () => ask('importSTL', { buffer: await file.arrayBuffer() })); if (!r) continue;
@@ -214,6 +216,25 @@ function startCut() {
   cutter.start();
 }
 $('start-cut').onclick = startCut;
+
+/* ---------- text and pictures ---------- */
+const marker = createMarker({
+  viewport, el, toast, changed: () => render(), objects: () => doc.objects.filter((o) => o.visible), chosen: () => chosen()[0]?.id, boxOf: (o) => worldBounds(o),
+  async apply(id, how) {
+    const o = find(id); if (!o?.watertight) { toast(`${o?.name ?? 'That model'} has gaps in its surface, so nothing can be added to it.`, true); return null; }
+    const r = await working('Adding it to the model…', () => ask('decal', { item: itemOf(o), ...how })); if (!r) return null;
+    const { mesh, pos } = recentre(r.mesh);
+    // The shape is no longer described by its original sizes, so those settings go.
+    commit({ objects: doc.objects.map((x) => (x.id === id ? { ...x, kind: 'solid', params: undefined, mesh, pos, rot: [0, 0, 0], scale: [1, 1, 1] } : x)) });
+    return r.notes;
+  },
+  async sign(name, how) {
+    const r = await working('Making it…', () => ask('sign', how)); if (!r) return null;
+    const { mesh } = recentre(r.mesh), o = makeObject(uniqueName(name), mesh, { kind: 'solid', pos: [beside(mesh), 0, 0] });
+    commit({ objects: [...doc.objects, o], selected: [o.id] }); return r.notes;
+  },
+});
+$('start-mark').onclick = () => { cutter.stop(); marker.start(); };
 $('to-bricks').onclick = () => { setTab('bricks'); brickset.build(); };
 
 /* ---------- brick sets ---------- */
@@ -321,6 +342,7 @@ function plates() {
 function showView() {
   if (tab === 'bricks') { if (brickset.set) brickset.show(); else viewport.showModel(doc.objects, [], gizmo, false); return; }
   if (tab === 'model' && cutter.active) { viewport.showModel(doc.objects, [], gizmo, false); cutter.refresh(); }
+  else if (tab === 'model' && marker.active) { viewport.showModel(doc.objects, [], gizmo, false); marker.refresh(); }
   else if (tab === 'model') viewport.showModel(doc.objects, doc.selected, gizmo, $('snap').checked);
   else {
     if (!split.result) viewport.showModel(doc.objects, [], gizmo, false);
@@ -331,10 +353,11 @@ function render() {
   document.body.dataset.tab = tab;
   for (const t of ['model', 'split', 'bricks']) { $(`tab-${t}`).setAttribute('aria-selected', tab === t); $(`left-${t}`).hidden = $(`right-${t}`).hidden = tab !== t; }
   const cutting = tab === 'model' && cutter.active;
-  if (cutting) $('left-model').hidden = true;
-  $('left-cut').hidden = $('cut-layer').toggleAttribute('hidden', !cutting); $('cut-bar').hidden = !cutting; $('camera-bar').hidden = cutting; $('right-model').inert = cutting;
+  const marking = tab === 'model' && marker.active; $('left-mark').hidden = !marking;
+  if (cutting || marking) $('left-model').hidden = true;
+  $('left-cut').hidden = $('cut-layer').toggleAttribute('hidden', !cutting); $('cut-bar').hidden = !cutting; $('camera-bar').hidden = cutting; $('right-model').inert = cutting || marking;
   if (cutting) { const c = cutTargets(); $('cut-target').textContent = c.length === 1 ? c[0].name : `${c.length} objects at once`; }
-  $('gizmo-bar').hidden = tab !== 'model' || cutting; $('split-bar').hidden = tab !== 'split' || !split.result; $('empty').hidden = doc.objects.length > 0;
+  $('gizmo-bar').hidden = tab !== 'model' || cutting || marking; $('split-bar').hidden = tab !== 'split' || !split.result; $('empty').hidden = doc.objects.length > 0;
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
   const list = chosen(), n = list.length;
   $('save').textContent = tab === 'bricks' && brickset.set ? 'Download the set' : tab === 'split' && split.result ? 'Download all pieces' : n && tab === 'model' ? 'Download selected' : 'Download STL'; $('save').disabled = !doc.objects.length;
@@ -453,7 +476,7 @@ $('mirror-x').onclick = () => actions.mirror(0); $('mirror-y').onclick = () => a
 $('undo').onclick = () => undo(past, future); $('redo').onclick = () => undo(future, past);
 $('open').onclick = () => $('file').click(); $('file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; setTab('model'); openFiles(f); };
 $('save').onclick = () => (tab === 'bricks' && brickset.set ? brickset.everything() : tab === 'split' && split.result ? downloadZip() : downloadModel());
-function setTab(t) { if (tab === t) return; cutter.stop(); brickset.stop(); tab = t; split.step = null; render(); viewport.view('fit'); }
+function setTab(t) { if (tab === t) return; cutter.stop(); marker.stop(); brickset.stop(); tab = t; split.step = null; render(); viewport.view('fit'); }
 document.querySelectorAll('nav [data-tab]').forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
 document.querySelector('nav').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const t = ['model', 'split', 'bricks']; setTab(t[(t.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3]); $(`tab-${tab}`).focus(); } });
 document.querySelectorAll('[data-gizmo]').forEach((b) => { b.onclick = () => { gizmo = b.dataset.gizmo; render(); }; });
@@ -489,9 +512,10 @@ addEventListener('keydown', (e) => {
     if (mod && (k === 'y' || k === 'z')) return go(() => undo(future, past));
     return;
   }
+  if (marker.active && !mod) { if (k === 'escape') go(marker.escape); else if (k === 'enter' && !e.target.matches('button')) go(marker.apply); return; }
   if (mod && k === 'z') return go(() => (e.shiftKey ? undo(future, past) : undo(past, future)));
   if (mod && k === 'y') return go(() => undo(future, past));
-  if (mod && k === 'd' && chosen().length) return go(actions.duplicate);
+  if (mod && k === 'd' && chosen().length && !marker.active) return go(actions.duplicate);
   if (mod) return;
   if ((k === 'delete' || k === 'backspace') && chosen().length) return go(actions.remove);
   if (k === 'escape') return select(null);

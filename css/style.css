@@ -12,7 +12,7 @@ h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
 h2 { font: 700 16px/1.2 var(--head); }
 h3 { font: 600 15px/1.25 var(--head); }
 
-button, select, input { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; }
 button { min-height: 34px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); cursor: pointer; font-weight: 500; }
 button:hover:not(:disabled) { border-color: var(--mat); background: #f0f6f3; }
 button:disabled { color: #8a9692; background: transparent; cursor: not-allowed; }
@@ -22,7 +22,7 @@ button.primary:hover:not(:disabled) { background: var(--go-deep); border-color: 
 button.primary:disabled { background: #cdb4ab; border-color: #cdb4ab; color: #fff; }
 button.plain { border-color: transparent; background: none; min-height: 28px; padding: 2px 7px; }
 :focus-visible { outline: 3px solid var(--pick-line); outline-offset: 1px; }
-input[type="number"], input[type="text"], select { width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid #a9b6b1; border-radius: 4px; background: var(--field); font-variant-numeric: tabular-nums; }
+input[type="number"], input[type="text"], textarea, select { width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid #a9b6b1; border-radius: 4px; background: var(--field); font-variant-numeric: tabular-nums; }
 input[type="range"], input[type="checkbox"] { accent-color: var(--mat); }
 input[type="range"] { width: 100%; margin: 4px 0; }
 input[type="checkbox"] { width: 17px; height: 17px; margin: 0; flex: none; }
@@ -75,6 +75,8 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; outline-
 .cut-layer .line { fill: none; stroke: #b93a17; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .cut-layer .axis { stroke: #f3c544; stroke-width: 2; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; }
 .cut-layer .dot { fill: #fff; stroke: #b93a17; stroke-width: 2; vector-effect: non-scaling-stroke; } .cut-layer .first { fill: #f3c544; }
+textarea { resize: vertical; display: block; }
+#mark-preview { width: 100%; height: 100px; background: var(--wash); border: 1px solid var(--line); border-radius: 4px; touch-action: auto; }
 .right[inert] { opacity: .5; }
 .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; font: 600 18px/1.5 var(--head); color: #fff; text-shadow: 0 1px 3px #0008; }
 .busy, .toast { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; align-items: center; background: var(--ink); color: #fff; border-radius: 6px; padding: 10px 12px 10px 16px; width: max-content; max-width: min(92%, 520px); }
