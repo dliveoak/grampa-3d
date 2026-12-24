@@ -11,9 +11,11 @@
 //    enough wall around it. "Loose pins" are the same connectors printed separately.
 // 5. Tubes: for hollow shells. Short tubes are built onto the inside of the wall on both sides of the cut,
 //    lined up so a loose pin runs through both. The outside of the model is not touched.
-// 6. Symmetry: if the model mirrors left to right, so do the cuts and joints. Arms and other side
+// 6. Screws: one piece is extended past the cut to overlap the other, with holes for M4 screws and nuts (bolts.js).
+// 7. Symmetry: if the model mirrors left to right, so do the cuts and joints. Arms and other side
 //    limbs come off first, as matching pairs, and go back on with pins.
 import { toMesh, toSolid } from './kernel.js';
+import { boltPlan, boltsHold, cutBolts, REACH } from './bolts.js';
 
 const AXES = ['X', 'Y', 'Z'];
 export const DEFAULTS = {
@@ -689,6 +691,7 @@ function testPlan(wasm, maps, part, n, p, plan, opts) {
     const order = [(n + 1) % 3, (n + 2) % 3, n], local = part.solid.trimByPlane(unit(n), p - 25).trimByPlane(unit(n, -1), -(p + 25)).transform(frame(...[0, 1, 2].map((r) => order.indexOf(r))));
     return plan.sites.every((site) => !part.keep.some((k) => boxesTouch(k, site.box)) && !!tubeBody(wasm, local, p, site, opts.clearance));
   }
+  if (plan.type === 'm4') return boltsHold(wasm, part, n, p, plan, opts);
   return plan.sites.every((site) => {
     if (part.keep.some((k) => boxesTouch(k, site.box))) return false;
     const lo = plan.type === 'dowel' ? -site.L - site.wall : -1.5;
@@ -711,17 +714,19 @@ function chooseJoint(wasm, part, n, p, maps, opts) {
   }
   // Solid parts have no inside wall to build on; there the pins go into the material itself.
   if (want === 'tube') return tubePlan(wasm, part, n, p, opts) ?? pegPlan(wasm, part, n, p, 'dowel', opts) ?? dovetailPlan(maps, part, n, p, dovetailLadder(opts));
+  // Where there is no room for a screw, loose pins keep the pieces lined up.
+  if (want === 'm4') return boltPlan(wasm, part, n, p, opts) ?? pegPlan(wasm, part, n, p, 'dowel', opts) ?? dovetailPlan(maps, part, n, p, dovetailLadder(opts));
   // Where a wall is too thin or too sloped for any peg, a dovetail beats a bare flat cut.
   return pegPlan(wasm, part, n, p, want, opts) ?? dovetailPlan(maps, part, n, p, dovetailLadder(opts));
 }
 
 const protrusion = (joint) => (joint?.type === 'dovetail' ? Math.max(...joint.sites.map((x) => dovetailShape(x.head).depth))
-  : joint?.type === 'peg' ? Math.max(...joint.sites.map((x) => x.L)) : 0);
+  : joint?.type === 'm4' ? REACH : joint?.type === 'peg' ? Math.max(...joint.sites.map((x) => x.L)) : 0);
 
 function chooseCut(wasm, part, room, maps, opts) {
   const { min, max } = part.bounds, dims = size(part.bounds), whole = estimate(dims, room);
   const ladder = dovetailLadder(opts), useTabs = opts.joint === 'auto' || opts.joint === 'dovetail';
-  const reserve = useTabs ? dovetailShape(ladder[0]).depth : opts.joint === 'peg' ? 6 : 0;
+  const reserve = useTabs ? dovetailShape(ladder[0]).depth : opts.joint === 'peg' ? 6 : opts.joint === 'm4' ? REACH : 0;
   const list = [];
   for (let n = 0; n < 3; n++) {
     const edge = Math.min(dims[n] * 0.3, 15);
@@ -755,7 +760,7 @@ function chooseCut(wasm, part, room, maps, opts) {
   list.sort((a, b) => a.cost - b.cost);
   // Give the most promising spots a real joint layout, keeping them spread out.
   // Pegs and tongues only suit places where the walls run straight through the cut, so look further afield.
-  const apart = Math.max(['peg', 'dowel', 'tube'].includes(opts.joint) ? 10 : 4, Math.max(...dims) / 40), short = [];
+  const apart = Math.max(['peg', 'dowel', 'tube', 'm4'].includes(opts.joint) ? 10 : 4, Math.max(...dims) / 40), short = [];
   for (const c of list) {
     if (short.length >= 14 || c.cost > list[0].cost + 12) break;
     if (!short.some((o) => o.n === c.n && Math.abs(o.p - c.p) < apart)) short.push(c);
@@ -817,6 +822,7 @@ function makeCut(wasm, part, n, p, joint, opts, clip) {
   let cut, dust = 0;
   if (joint?.type === 'dovetail') cut = cutDovetail(wasm, part, n, p, joint, opts.clearance);
   else if (joint?.type === 'tube') cut = cutTubes(wasm, part, n, p, joint, opts.clearance);
+  else if (joint?.type === 'm4') cut = cutBolts(wasm, part, n, p, joint, opts.clearance, () => separate(wasm, part.solid, n, p, clip));
   else if (joint) cut = cutPegs(wasm, part, n, p, joint, opts.clearance, clip);
   else { const [hi, lo] = separate(wasm, part.solid, n, p, clip); cut = { owner: lo, other: hi, keep: [], slide: n }; }
   if (!cut || cut.owner.isEmpty() || cut.other.isEmpty()) return null;
@@ -832,7 +838,7 @@ function makeCut(wasm, part, n, p, joint, opts, clip) {
   const seam = {
     axis: AXES[n], position: p, type: joint?.type ?? 'butt', count: joint?.sites.length ?? 0,
     flat: joint?.type === 'dovetail' ? 0 : joint?.sites.filter((x) => x.seg > 0).length ?? 0,
-    slide: AXES[cut.slide], check,
+    screws: cut.pins?.flatMap((x) => x.screw ?? []) ?? [], slide: AXES[cut.slide], check,
   };
   return { seam, a, b, dust, pins: cut.pins ?? [] };
 }
@@ -849,14 +855,14 @@ export function splitModel(wasm, solid, options = {}, progress = () => {}) {
     .map((c) => ({ solid: c, bounds: c.boundingBox(), keep: [] }));
   if (!roots.length) throw new Error('There is nothing solid to split.');
   let pieces = roots.length, cuts = 0;
-  if (opts.joint === 'tube') opts.isInside = cavityMap(toMesh(solid), solid.boundingBox());
+  if (opts.joint === 'tube' || opts.joint === 'm4') opts.isInside = cavityMap(toMesh(solid), solid.boundingBox());
   const mapsFor = (part) => {
     const mesh = toMesh(part.solid), cache = {};
     return (n, t, d) => (cache[`${n}${t}${d}`] ??= columnMap(mesh, part.bounds, n, t, d));
   };
   const commit = (part, r) => {
-    part.seam = r.seam; part.a = r.a; part.b = r.b;
-    stats.dust += r.dust; stats.pins.push(...r.pins);
+    r.seam.id = cuts; part.seam = r.seam; part.a = r.a; part.b = r.b;
+    stats.dust += r.dust; stats.pins.push(...r.pins.map((x) => ({ ...x, seam: cuts })));
     pieces += r.a.length + r.b.length - 1; cuts++;
     progress({ pieces, cuts });
     return true;
@@ -876,7 +882,7 @@ export function splitModel(wasm, solid, options = {}, progress = () => {}) {
     const r = cutPart(wasm, f, n, p, plan, opts, clip);
     if (!r) return null;
     r.a = r.a.map((q) => flipPart(q, sym)); r.b = r.b.map((q) => flipPart(q, sym));
-    r.pins = r.pins.map((q) => ({ ...q, solid: q.solid.transform(reflection(sym)) }));
+    r.pins = r.pins.map((q) => ({ ...q, solid: q.solid.transform(reflection(sym)), dir: q.dir?.map((x, i) => (i === sym.axis ? -x : x)) }));
     if (n === sym.axis) r.seam.position = 2 * sym.at - p;
     return r;
   });
@@ -884,14 +890,15 @@ export function splitModel(wasm, solid, options = {}, progress = () => {}) {
   const limbJoint = (part, n, p, clip) => wasm.scope(() => {
     const { Manifold } = wasm, far = 1e4, body = Manifold.cube([far, far, far], true).transform([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...unit(n, p - far / 2), 1]);
     const arm = boxSolid(wasm, { min: clip.min.map((x, i) => (i === n ? x - 1 : x)), max: clip.max });
-    return pegPlan(wasm, { solid: part.solid.intersect(body.add(arm)), bounds: part.bounds, keep: part.keep }, n, p, opts.joint === 'peg' ? 'peg' : 'dowel', opts);
+    const alone = { solid: part.solid.intersect(body.add(arm)), bounds: part.bounds, keep: part.keep, flip: part.flip };
+    return (opts.joint === 'm4' ? boltPlan(wasm, alone, n, p, opts) : null) ?? pegPlan(wasm, alone, n, p, opts.joint === 'peg' ? 'peg' : 'dowel', opts);
   });
   const takeLimbs = (part) => {
     const n = sym.axis;
     for (const { p, clips } of findLimbs(wasm, part, sym, mapsFor(part))) {
       const joint = opts.joint === 'none' ? null : limbJoint(part, n, p, clips[0]);
       // Thin sheets, such as a spoiler, cannot take a sturdy pin and are better left on.
-      if (opts.joint !== 'none' && !joint?.sites.some((x) => x.dia >= 2.5)) continue;
+      if (opts.joint !== 'none' && !(joint?.type === 'm4' || joint?.sites.some((x) => x.dia >= 2.5))) continue;
       const first = cutPart(wasm, part, n, p, joint, opts, clips[0]);
       if (!first || !first.seam.check.seated || !first.seam.check.slides || first.a.length + first.b.length !== 2) continue;
       const body = first.a[0];                            // the low side, which still carries the other limb
@@ -955,13 +962,15 @@ export function splitModel(wasm, solid, options = {}, progress = () => {}) {
     return { id: p.id, mesh, bounds: { min: [...p.bounds.min], max: [...p.bounds.max] }, size: dims, volume: p.solid.volume(), fits: fits(dims, room), pose: bestPose(mesh, room) };
   }));
   const pinKinds = new Map();
-  for (const { solid: s, dia, width, len } of stats.pins) {
+  // Screws are bought, not printed. Their shapes are only for the pictures.
+  const screws = stats.pins.filter((x) => x.screw).map((x) => ({ length: x.screw, seam: x.seam, dir: x.dir, mesh: toMesh(x.solid) }));
+  for (const { solid: s, dia, width, len } of stats.pins.filter((x) => !x.screw)) {
     const k = [dia, Math.round(width), len].join('x');
     if (!pinKinds.has(k)) pinKinds.set(k, { dia, width, len, count: 0, items: [] });
     const g = pinKinds.get(k); const mesh = toMesh(s); g.count++; g.items.push({ mesh, pose: bestPose(mesh, room) });
   }
   const after = result.reduce((s, p) => s + p.volume, 0);
-  return { pieces: result, steps, pins: [...pinKinds.values()], volumeBefore: before, volumeAfter: after, dust: stats.dust, options: { ...opts, isInside: undefined },
+  return { pieces: result, steps, pins: [...pinKinds.values()], screws, volumeBefore: before, volumeAfter: after, dust: stats.dust, options: { ...opts, isInside: undefined },
     symmetry: sym && { axis: AXES[sym.axis], at: sym.at, score: sym.score } };
 }
 

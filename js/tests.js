@@ -217,6 +217,45 @@ run('model tubes on solid things', () => {
   const r = splitModel(wasm, MODELS.robot.build(wasm, defaultsOf(MODELS.robot)), { bed: [180, 180, 180], joint: 'tube' });
   check('a solid model gets pins in the material instead', r.steps.every((s) => s.type === 'dowel' && s.count > 0) && r.volumeAfter < r.volumeBefore);
 });
+// Screw joints: every screw must drop into its hole freely and be held by exactly two pieces.
+function checkScrews(name, solid, options, { all = true, shell = false, wing = null } = {}) {
+  const t0 = performance.now(), r = splitModel(wasm, solid, { bed: [180, 180, 180], joint: 'm4', ...options }), pieces = r.pieces.map((p) => toSolid(wasm, p.mesh)), whole = wasm.Manifold.union(pieces);
+  say(`\n${name}: ${r.pieces.length} pieces, ${Math.round(performance.now() - t0)} ms [${r.steps.map((s) => `${s.type}×${s.count}`).join(', ')}] screws ${r.screws.map((x) => x.length).join(' ')}`);
+  const bolted = r.steps.filter((s) => s.type === 'm4');
+  check(all ? 'every seam is screwed together' : 'most seams are screwed together', bolted.length > 0 && (all ? bolted.length === r.steps.length : bolted.length >= r.steps.length / 2) && r.steps.every((s) => s.count > 0), `${bolted.length} of ${r.steps.length}`);
+  check('every piece fits the printer', r.pieces.every((p) => p.fits), r.pieces.map((p) => p.size.map(Math.round).join('×')).join('  '));
+  check('every piece is one closed solid', pieces.every((s) => bodies(wasm, s).length === 1));
+  check('every joint seats and slides', r.steps.every((s) => s.check.seated && s.check.slides));
+  let clash = 0; for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) clash = Math.max(clash, pieces[i].intersect(pieces[j]).volume());
+  check('no two pieces overlap', clash < 0.05, `${clash.toFixed(4)} mm³`);
+  const screws = r.screws.map((x) => toSolid(wasm, x.mesh));
+  check('one screw per joint', screws.length === bolted.reduce((n, s) => n + s.count, 0) && bolted.every((s) => s.screws.length === s.count));
+  check('screws, heads and nuts touch nothing', screws.every((x) => x.intersect(whole).volume() < 0.05), screws.map((x) => x.intersect(whole).volume().toFixed(2)).join(' '));
+  // Nudge a screw every way: only the pieces it runs through can get in its way.
+  const nudges = [0, 1, 2].flatMap((a) => [1.2, -1.2].map((d) => { const v = [0, 0, 0]; v[a] = d; return v; }));
+  const held = screws.map((x) => pieces.filter((p) => nudges.some((v) => x.translate(v).intersect(p).volume() > 0.5)).length);
+  check('every screw holds two pieces', held.every((n) => n === 2), held.join(' '));
+  const extra = whole.subtract(solid);
+  if (shell) {
+    // An open sheet such as a wing has no inside. Its tabs go underneath, so look at it separately.
+    const rest = (s) => toMesh(wing ? s.subtract(wing) : s), before = rest(solid), after = rest(whole);
+    if (wing) check('tabs on the wing are underneath it', extra.intersect(wing).volume() > 100 && extra.intersect(wing).boundingBox().max[2] < solid.boundingBox().max[2] - 3);
+    const moved = [[2, 1], [0, 1], [0, -1], [1, 1], [1, -1]].map(([d, s]) => { const a = firstSurface(before, d, s, solid.boundingBox()), b = firstSurface(after, d, s, solid.boundingBox()); let n = 0; a.forEach((z, i) => { if (z > -Infinity && b[i] > z + 0.3) n++; }); return n; });
+    check('the overlaps are inside, so no outer surface has moved', extra.volume() > 100 && moved.every((n) => n <= 2), `${moved.join(', ')} spots`);
+  }
+  return { r, extra, pieces, whole };
+}
+run('model screws in the RC body', () => checkScrews('RC body with M4 screws', MODELS.rcbody.build(wasm, defaultsOf(MODELS.rcbody)), {}, { all: false, shell: true, wing: wasm.Manifold.cube([60, 220, 60]).translate(-235, -110, 76) }));
+run('model screws in the Falcon', () => checkScrews('Falcon with M4 screws', MODELS.falcon.build(wasm, defaultsOf(MODELS.falcon)), {}, { all: false, shell: true }));
+for (const kind of ['robot', 'rocket', 'castle', 'dino', 'gnome']) if (MODELS[kind]) run(`model screws in the ${kind}`, () => checkScrews(`${MODELS[kind].label} with M4 screws`, MODELS[kind].build(wasm, defaultsOf(MODELS[kind])), {}, { all: false }));
+run('model screws in simple shapes', () => {
+  const { Manifold } = wasm, box = (t) => Manifold.cube([300, 120, 80], true).subtract(Manifold.cube([300 - 2 * t, 120 - 2 * t, 80 - 2 * t], true));
+  for (const t of [2, 3, 5]) checkScrews(`Hollow box, ${t} mm walls`, box(t), {}, { shell: true });
+  for (const c of [0.05, 0.5]) checkScrews(`Hollow box, ${c} mm gap`, box(3), { clearance: c }, { shell: true });
+  checkScrews('Pipe', Manifold.cylinder(300, 60, 60, 96).subtract(Manifold.cylinder(310, 56, 56, 96).translate(0, 0, -5)), {}, { shell: true });
+  for (const t of [3, 6]) { const { extra } = checkScrews(`Flat ${t} mm sheet`, Manifold.cube([300, 120, t], true)); check('overlaps are under the sheet', extra.volume() > 100 && extra.boundingBox().max[2] < t / 2 + 0.01); }
+  for (const t of [10, 16, 22, 30, 60]) { const { extra } = checkScrews(`Solid ${t} mm slab`, Manifold.cube([300, 120, t], true)); check('nothing sticks out', extra.volume() < 0.05); }
+});
 // Checks a brick set from scratch, without trusting the builder's own bookkeeping.
 function checkSet(name, set) {
   const at = new Map(), key = (x, y, z) => `${x},${y},${z}`; let clash = 0, outside = 0, odd = 0;

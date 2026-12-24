@@ -344,6 +344,7 @@ export class Viewport {
       this.pieces.push({ piece: p, m, c }); this.result.add(m);
     }
     this.pinMeshes = result.pins.flatMap((g) => g.items.map((it) => { const m = this.makeMesh(it.mesh, '#d8d2c4'); m.matrixAutoUpdate = false; this.result.add(m); return { m, it }; }));
+    this.screwMeshes = result.screws.map((it) => { const m = this.makeMesh(it.mesh, '#8b949b'); m.matrixAutoUpdate = false; this.result.add(m); return { m, it, c: boundsOf(it.mesh).getCenter(new THREE.Vector3()) }; });
     this.middle = whole.getCenter(new THREE.Vector3()); this.whole = whole;
   }
 
@@ -375,6 +376,11 @@ export class Viewport {
         }
         m.matrixWorldNeedsUpdate = true;
       });
+    }
+    // Screws back out the way they came. In a step, only that step's screws are shown.
+    if (hasResult) for (const { m, it, c } of this.screwMeshes) {
+      const d = step ? new THREE.Vector3() : c.clone().sub(this.middle).multiplyScalar(explode * 0.9); d.addScaledVector(new THREE.Vector3(...it.dir), -explode * (step ? 60 : 40));
+      m.matrix.makeTranslation(d.x, d.y, d.z); m.visible = mode !== 'plates' && (!step || step.id === it.seam); m.matrixWorldNeedsUpdate = true;
     }
     if (this.mode === 'plates') this.setFloor(bed[0], bed[1], plates.spots);
     else {

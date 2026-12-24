@@ -29,6 +29,7 @@ const JOINT_HINTS = {
   peg: 'Round pegs in thick material, flat tongues in thin walls. Push together with a drop of glue.',
   dowel: 'Both sides get holes or slots. Print the pins separately and glue them in.',
   tube: 'For hollow models such as car bodies. Tubes are added to the inside wall across each cut, and loose pins run through them. The outside is not changed.',
+  m4: 'Pieces overlap at each cut, with a hole through both layers for an M4 screw and a pocket that holds the nut. No glue, and it comes apart again.',
   none: 'Pieces are glued edge to edge.',
 };
 const fmt = (v, d = 1) => (+v.toFixed(d)).toLocaleString('en', { maximumFractionDigits: d });
@@ -256,12 +257,16 @@ function pegWords({ count, flat }, pre = '') {
   const word = (n, w) => (n ? `${n} ${pre}${w}${n > 1 ? 's' : ''}` : null);
   return [word(count - flat, pre ? 'round pin' : 'round peg'), word(flat, pre ? 'flat pin' : 'flat tongue')].filter(Boolean).join(' and ');
 }
+// [12, 10, 12] becomes "1 M4 × 10 mm screw and 2 M4 × 12 mm screws".
+const tally = (lengths) => [...new Set(lengths)].sort((a, b) => a - b).map((l) => [l, lengths.filter((x) => x === l).length]);
+const screwWords = (lengths, x = '×') => tally(lengths).map(([l, n]) => `${n} M4 ${x} ${l} mm screw${n > 1 ? 's' : ''}`).join(' and ');
 function stepText(s) {
   const cap = (t) => t[0].toUpperCase() + t.slice(1), n = s.count;
   const way = { X: 'left-right (X)', Y: 'front-back (Y)', Z: 'up-down (Z)' }[s.slide];
   if (s.type === 'dovetail') return `${cap(names(s.a))}: slide ${way} into ${names(s.b)}. ${n} dovetail${n > 1 ? 's' : ''}.`;
   if (s.type === 'peg') return `${cap(names(s.a))}: push ${way} into ${names(s.b)}. ${pegWords(s)}, add glue.`;
   if (s.type === 'tube') return `${cap(names(s.a))}: line up with ${names(s.b)} and push ${n} pin${n > 1 ? 's' : ''} through the inside tubes. Add glue.`;
+  if (s.type === 'm4') return `${cap(names(s.a))}: press the nut${n > 1 ? 's' : ''} into ${n > 1 ? 'their pockets' : 'its pocket'}, slide ${way} to overlap ${names(s.b)}, and fasten with ${screwWords(s.screws)}.`;
   if (s.type === 'dowel') return `${cap(names(s.a))}: join to ${names(s.b)} with ${pegWords(s, 'loose ')} and glue.`;
   return `${cap(names(s.a))}: glue edge to edge with ${names(s.b)}. No joint here.`;
 }
@@ -271,6 +276,7 @@ function downloadZip() {
     split.flat ? 'Files are already turned the way they should sit on the bed.' : 'Files keep their position in the finished model.', '',
     'PIECES', ...r.pieces.map((p) => `  ${pieceFile(p)}   ${p.size.map((v) => v.toFixed(1)).join(' x ')}   ${(p.volume / 1000).toFixed(1)} cm3${p.fits ? '' : '   TOO BIG FOR THIS PRINTER'}`),
     ...(r.pins.length ? ['', 'LOOSE PINS (pins.stl holds all of them)', ...r.pins.map((g) => `  ${g.count} x ${g.width > g.dia + 0.1 ? `flat, ${g.dia} mm thick, ${g.width.toFixed(0)} mm wide` : `round, ${g.dia} mm diameter`}, ${g.len.toFixed(0)} mm long`)] : []),
+    ...(r.screws.length ? ['', 'SCREWS TO BUY (metric, any head up to 9 mm wide)', ...tally(r.screws.map((x) => x.length)).map(([l, n]) => `  ${n} x M4 x ${l} mm screw`), `  ${r.screws.length} x M4 nut (standard hex, 7 mm across)`] : []),
     '', 'PUT IT TOGETHER IN THIS ORDER', ...r.steps.map((s, i) => `  ${i + 1}. ${stepText(s)}`), '', 'Print two small neighbouring pieces first to check the fit.', ''].join('\r\n');
   const files = r.pieces.map((p) => ({ name: pieceFile(p), data: pieceSTL(p) }));
   if (r.pins.length) files.push({ name: 'pins.stl', data: pinSTL() });
@@ -384,7 +390,7 @@ function renderSplitPanel() {
   $('printer').value = split.printer; ['x', 'y', 'z'].forEach((a, i) => { $(`bed-${a}`).value = split.bed[i]; });
   $('joint').value = split.joint; $('joint-hint').textContent = JOINT_HINTS[split.joint]; $('clearance').value = split.clearance; $('clear-out').textContent = `${split.clearance.toFixed(2)} mm`;
   $('joint-size').value = split.jointSize; $('auto').checked = split.auto; $('symmetry').checked = split.symmetry; $('symmetry').disabled = !split.auto; $('split').disabled = !src.length;
-  $('clearance').disabled = $('joint-size').disabled = split.joint === 'none';
+  $('clearance').disabled = split.joint === 'none'; $('joint-size').disabled = split.joint === 'none' || split.joint === 'm4';
   $('planes').replaceChildren(...split.planes.map((p, i) => {
     const a = 'xyz'[p.axis], lo = split.box ? Math.ceil(split.box.min[a]) + 2 : -100, hi = split.box ? Math.floor(split.box.max[a]) - 2 : 100;
     const slide = el('input', { type: 'range', min: lo, max: hi, step: 1, value: p.position, 'aria-label': `Cut ${i + 1} position` }), num = el('input', { type: 'number', value: p.position, step: 'any', 'aria-label': `Cut ${i + 1} position in mm` });
@@ -406,6 +412,7 @@ function renderResults() {
     tooBig.length ? el('p', { className: 'warn', textContent: `${names(tooBig.map((p) => p.id))} still too big for this printer.${split.auto ? '' : ' Turn on automatic cutting or add a cut.'}`.replace(/^p/, 'P') }) : null,
     butt.length ? el('p', { className: 'warn', textContent: `${butt.length} seam${butt.length > 1 ? 's have' : ' has'} no room for a joint and must be glued. Thicker walls or a smaller gap may help.` }) : null,
     r.options.joint === 'tube' && r.steps.length && !r.steps.some((s) => s.type === 'tube') ? el('p', { className: 'stale', textContent: 'No hollow space with a thin wall was found for tubes, so the pins go into the material instead.' }) : null,
+    r.options.joint === 'm4' && r.steps.some((s) => s.type !== 'm4' && s.count) ? el('p', { className: 'stale', textContent: `${r.steps.filter((s) => s.type !== 'm4' && s.count).length} of ${r.steps.length} seams have no room for an M4 screw, so they use loose pins or tabs instead.` }) : null,
     badFit.length ? el('p', { className: 'warn', textContent: `${badFit.length} joint${badFit.length > 1 ? 's' : ''} failed the fit check. Try another joint type or size.` }) : null,
     el('button', { className: 'primary', textContent: 'Download all pieces (.zip)', onclick: downloadZip }));
   const flat = el('input', { type: 'checkbox', checked: split.flat }); flat.onchange = () => { split.flat = flat.checked; }; head.append(el('label', { className: 'check' }, flat, 'Turn each piece to print flat'));
@@ -413,9 +420,10 @@ function renderResults() {
     el('button', { className: 'name', onclick: () => { split.picked = split.picked === p.id ? null : p.id; split.step = null; render(); } }, el('span', { className: 'num', style: `background:${split.colors[p.id - 1]}`, textContent: p.id }), el('span', {}, `Piece ${p.id}`, el('span', { className: 'meta', textContent: `${dims(p.size)}${p.fits ? '' : ', too big'}` }))),
     el('button', { className: 'plain', textContent: 'STL', 'aria-label': `Download piece ${p.id} as STL`, onclick: () => download(pieceSTL(p), pieceFile(p)) })))),
     pins ? el('button', { textContent: `Download ${pins} loose pins (.stl)`, onclick: () => download(pinSTL(), 'pins.stl') }) : null);
+  const shop = r.screws.length ? el('section', {}, el('h2', { textContent: 'Screws you need' }), el('ul', { className: 'list' }, ...tally(r.screws.map((x) => x.length)).map(([l, n]) => el('li', { textContent: `${n} × M4 × ${l} mm screw` })), el('li', { textContent: `${r.screws.length} × M4 nut` })), el('p', { className: 'hint', textContent: 'Any head up to 9 mm wide fits. The screws and nuts shown in gray are not in the STL files.' })) : null;
   const steps = r.steps.length ? el('section', {}, el('h2', { textContent: 'Putting it together' }), el('p', { className: 'hint', textContent: 'Click a step to watch it.' }),
     el('ol', { className: 'steps' }, ...r.steps.map((s, i) => el('li', {}, el('button', { 'aria-pressed': split.step === s, onclick: () => { if (split.step === s) { split.step = null; render(); animate(0, 0.35, 600); viewport.view('fit'); } else { split.step = s; split.mode = 'explode'; split.picked = null; split.explode = 1; render(); viewport.view('fit'); animate(1, 0, 2200); } } }, el('b', { textContent: i + 1 }), el('span', { textContent: stepText(s) })))))) : null;
-  const top = box.parentElement.scrollTop; box.replaceChildren(head, list, ...(steps ? [steps] : [])); box.parentElement.scrollTop = top;
+  const top = box.parentElement.scrollTop; box.replaceChildren(head, list, ...(shop ? [shop] : []), ...(steps ? [steps] : [])); box.parentElement.scrollTop = top;
 }
 
 /* ---------- wiring ---------- */
