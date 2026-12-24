@@ -60,7 +60,7 @@ Shortcuts: `W` `E` `R` move/turn/resize, `F` fit view, `Ctrl+Z` / `Ctrl+Y`, `Ctr
 3. The set is checked as a network of studs. Loose groups are re-tiled, then tied with an extra brick above or below, and each tie is kept only if it helps.
 4. Bricks that hang free until a later layer are found, and the instructions say when they are joined.
 
-**The fit test** (Ready-made models, or the Brick set tab) is one print with 36 parts: six levels of tightness, each in several sizes, at full brick height and at plate height. Dots on the side show the level. Whichever clicks together best is the number to choose under Brick fit; the choice is remembered in the browser. Levels are `FIT_LEVELS` in `js/core/bricks.js`.
+**The fit test** (Ready-made models, or the Brick set tab) is one print with 48 parts: eight levels of tightness, each in several sizes, at full brick height and at plate height. Dots on the side show the level. You can print just some of the levels; the Brick set tab has a short one with 6, 7 and 8 dots. Whichever clicks together best is the number to choose under Brick fit; the choice is remembered in the browser. Levels are `FIT_LEVELS` in `js/core/bricks.js`.
 
 **Print plates** lay every brick flat, studs up, on your printer's bed: one STL if they all fit, otherwise a ZIP with one numbered STL per plate. By default no plate mixes colors.
 

@@ -18,4 +18,4 @@ for (const [kind, label, height, group = 'Figurines'] of FIGURES)
   } };
 for (const kind of Object.keys(MODELS)) MODELS[kind].paint = PAINT[kind];
 // Not a model to cut up but a test print, so it is made of separate parts at a fixed size.
-MODELS.fittest = { label: 'Brick fit test', group: 'Test prints', note: 'Find your best brick fit', color: '#f3c12c', params: {}, parts: true, build: fitTest, about: 'Print it at full size. Dots on the side show the tightness, 1 loosest to 6 tightest. Try bricks with the same dots together, then pick that number under Brick fit on the Brick set tab.' };
+MODELS.fittest = { label: 'Brick fit test', group: 'Test prints', note: 'Find your best brick fit', color: '#f3c12c', params: { from: ['Loosest (dots)', 1, 1], to: ['Tightest (dots)', 8, 1] }, parts: true, build: fitTest, about: 'Print it at full size. Dots on the side show the tightness, 1 loosest to 8 tightest. Try bricks with the same dots together, then pick that number under Brick fit on the Brick set tab.' };

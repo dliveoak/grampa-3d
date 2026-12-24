@@ -235,9 +235,9 @@ export function layoutPlates(set, bed, { byColor = true, margin = 3, gap = 3 } =
 
 /* ---------- printable parts ---------- */
 
-// Six levels of tightness, loosest first: mm added to the stud and tube diameters. Level 3 is the standard size.
+// Eight levels of tightness, loosest first: mm added to the stud and tube diameters. Level 3 is the standard size.
 // The fit test marks each level with that many dots, so these numbers and the dots must stay in step.
-export const FIT_LEVELS = [-0.1, -0.05, 0, 0.05, 0.1, 0.15];
+export const FIT_LEVELS = [-0.1, -0.05, 0, 0.05, 0.1, 0.15, 0.2, 0.25];
 export const THIN = 3.2;                     // a third of a brick: the height of a plate
 
 // fit: added to every gripping surface, in mm. Positive grips tighter. dots: marks pressed into the front.
@@ -245,7 +245,11 @@ export function brickPart({ Manifold, CrossSection }, size, fit = 0, { tall = TA
   const [d, w] = size.split('x').map(Number), gap = 0.1, wall = 1.5, roof = tall < TALL ? 1.3 : 1.5, W = w * PITCH - 2 * gap, D = d * PITCH - 2 * gap, stud = 2.4 + fit / 2;
   const centres = (n, off) => Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * PITCH + off);
   let b = Manifold.cube([W, D, tall], true).translate(0, 0, tall / 2).subtract(Manifold.cube([W - 2 * wall, D - 2 * wall, tall], true).translate(0, 0, tall / 2 - roof));
-  if (dots) b = b.subtract(Manifold.union(Array.from({ length: dots }, (_, i) => Manifold.cylinder(1.6, 0.8, 0.8, 20).rotate(90, 0, 0).translate((i - (dots - 1) / 2) * 2.3, -D / 2 + 0.6, tall / 2))));
+  if (dots) {
+    // Seven or eight dots only fit on a short brick if they are a little smaller and closer.
+    const step = Math.min(2.3, (W - 2.5) / Math.max(1, dots - 1)), r = 0.8 * step / 2.3;
+    b = b.subtract(Manifold.union(Array.from({ length: dots }, (_, i) => Manifold.cylinder(1.6, r, r, 20).rotate(90, 0, 0).translate((i - (dots - 1) / 2) * step, -D / 2 + 0.6, tall / 2))));
+  }
   const add = [];
   for (const x of centres(w, 0)) for (const y of centres(d, 0)) add.push(Manifold.cylinder(1.8 + 0.01, stud, stud - 0.1, 28).translate(x, y, tall - 0.01));
   const inner = tall - roof + 0.01;
@@ -256,8 +260,10 @@ export function brickPart({ Manifold, CrossSection }, size, fit = 0, { tall = TA
 
 // A sampler to print once and try by hand: each row is one tightness, in several sizes and two thicknesses.
 export const TEST_ROW = [['2x4', TALL, 0, 0], ['2x2', TALL, 27, 0], ['1x2', TALL, 46, -5.4], ['1x2', THIN, 46, 5.4], ['2x2', THIN, 65, 0], ['2x4', THIN, 92, 0]];
-export function fitTest(wasm) {
-  const row = 21.6, parts = FIT_LEVELS.flatMap((fit, i) => TEST_ROW.map(([size, tall, x, y]) => brickPart(wasm, size, fit, { tall, dots: i + 1 }).translate(x - 46, y + (i - (FIT_LEVELS.length - 1) / 2) * row, 0)));
+// from, to: which levels to print, in dots.
+export function fitTest(wasm, { from = 1, to = FIT_LEVELS.length } = {}) {
+  if (![from, to].every((n) => Number.isInteger(n) && n >= 1 && n <= FIT_LEVELS.length) || from > to) throw new Error(`Choose whole numbers of dots from 1 to ${FIT_LEVELS.length}, loosest first.`);
+  const row = 21.6, parts = FIT_LEVELS.slice(from - 1, to).flatMap((fit, i) => TEST_ROW.map(([size, tall, x, y]) => brickPart(wasm, size, fit, { tall, dots: from + i }).translate(x - 46, y + (i - (to - from) / 2) * row, 0)));
   return wasm.Manifold.compose(parts);
 }
 

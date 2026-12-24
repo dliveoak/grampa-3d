@@ -444,17 +444,21 @@ run('bricks: printed parts clip together', () => {
 });
 run('bricks: fit test', () => {
   const all = fitTest(wasm), box = all.boundingBox(), parts = bodies(wasm, all), size = [0, 1].map((i) => box.max[i] - box.min[i]);
-  check('36 separate parts, flat on the bed', parts.length === FIT_LEVELS.length * TEST_ROW.length && parts.length === 36 && parts.every((b) => near(b.boundingBox().min[2], 0, 1e-4)), `${(all.volume() / 1000).toFixed(0)} cm³`);
-  check('fits a small printer', size.every((v) => v <= 135), size.map((v) => v.toFixed(0)).join(' × ') + ' mm');
+  check('48 separate parts, flat on the bed', parts.length === FIT_LEVELS.length * TEST_ROW.length && parts.length === 48 && parts.every((b) => near(b.boundingBox().min[2], 0, 1e-4)), `${(all.volume() / 1000).toFixed(0)} cm³`);
+  check('fits a small printer', size.every((v) => v <= 176), size.map((v) => v.toFixed(0)).join(' × ') + ' mm');
   const boxes = parts.map((b) => b.boundingBox()); let gap = Infinity; boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => { gap = Math.min(gap, Math.max(...[0, 1].map((k) => Math.max(a.min[k] - b.max[k], b.min[k] - a.max[k])))); })); check('parts are well apart', gap > 2.5, `${gap.toFixed(2)} mm`);
   for (const [name, tall] of [['full height', TALL], ['thin', THIN]]) {
     // How hard same-dot bricks press on each other must rise with every dot, for every size.
-    for (const s of ['1x2', '2x2', '2x4']) { const press = FIT_LEVELS.map((f, i) => { const b = brickPart(wasm, s, f, { tall, dots: i + 1 }); return b.translate(0, 0, tall).intersect(b).volume(); }); check(`${name} ${s}: 1 to 6 dots goes from loose to tight`, press[0] < 1e-3 && press[2] < 0.3 && press.slice(3).every((v, i) => v > press[i + 2] + 1e-3), press.map((v) => v.toFixed(2)).join(', ')); }
+    for (const s of ['1x2', '2x2', '2x4']) { const press = FIT_LEVELS.map((f, i) => { const b = brickPart(wasm, s, f, { tall, dots: i + 1 }); return b.translate(0, 0, tall).intersect(b).volume(); }); check(`${name} ${s}: 1 to 8 dots goes from loose to tight`, press[0] < 1e-3 && press[2] < 0.3 && press.slice(3).every((v, i) => v > press[i + 2] + 1e-3), press.map((v) => v.toFixed(2)).join(', ')); }
     const plain = brickPart(wasm, '1x2', 0, { tall }).volume(), dot = Math.PI * 0.64 * 0.6; check(`${name}: the dots can be counted`, [1, 6].every((n) => near(plain - brickPart(wasm, '1x2', 0, { tall, dots: n }).volume(), n * dot, n * 0.04)));
+    // Slice through the dots from the front: each one must be a separate mark, with plastic between.
+    const marks = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => brickPart(wasm, '1x2', 0, { tall, dots: n }).rotate([90, 0, 0]).slice(-3.7).toPolygons().length - 1); check(`${name}: 1 to 8 separate dots, even on the shortest brick`, marks.every((m, i) => m === i + 1), marks.join(' '));
   }
   const thick = brickPart(wasm, '2x4', 0), thin = brickPart(wasm, '2x4', 0, { tall: THIN }); check('thin and full bricks clip onto each other', near(thin.boundingBox().max[2], 5, 0.01) && thin.translate(0, 0, TALL).intersect(thick).volume() < 0.3 && thick.translate(0, 0, THIN).intersect(thin).volume() < 0.3 && bodies(wasm, thin).length === 1);
-  const back = importSTL(kernel, writeSTL(toMesh(all))); check('the STL re-opens watertight with all its parts', back.watertight && bodies(wasm, back.solid).length === 36);
-  check('dots match the Brick fit setting', FIT_LEVELS.length === 6 && FIT_LEVELS[2] === 0);
+  const back = importSTL(kernel, writeSTL(toMesh(all))); check('the STL re-opens watertight with all its parts', back.watertight && bodies(wasm, back.solid).length === 48);
+  check('dots match the Brick fit setting', FIT_LEVELS.length === 8 && FIT_LEVELS[2] === 0 && near(FIT_LEVELS[5], 0.15, 1e-9));
+  const some = fitTest(wasm, { from: 6, to: 8 }), tail = brickPart(wasm, '2x4', FIT_LEVELS[7], { dots: 8 }).volume(); check('6 to 8 dots on their own', bodies(wasm, some).length === 18 && bodies(wasm, some).some((b) => near(b.volume(), tail, 0.01)) && some.boundingBox().max[1] - some.boundingBox().min[1] < 62);
+  let no = 0; for (const p of [{ from: 0 }, { to: 9 }, { from: 5, to: 4 }, { from: 1.5 }]) try { fitTest(wasm, p); } catch { no++; } check('refuses levels that do not exist', no === 4);
 });
 run('bricks: print plates', () => {
   const p = defaultsOf(MODELS.robot), mesh = toMesh(MODELS.robot.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: MODELS.robot.paint(p) }], { studs: 28 }); kernel.cleanup();

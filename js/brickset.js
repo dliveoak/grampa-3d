@@ -7,7 +7,7 @@ import { makeZip } from './core/zip.js';
 import { writeSTL } from './core/stl.js';
 
 const $ = (id) => document.getElementById(id);
-const FIT_NAMES = ['1 dot, loosest', '2 dots, loose', '3 dots, standard', '4 dots, snug', '5 dots, tight', '6 dots, tightest'];
+const FIT_NAMES = ['1 dot, loosest', '2 dots, loose', '3 dots, standard', '4 dots, snug', '5 dots, tight', '6 dots, tighter', '7 dots, very tight', '8 dots, tightest'];
 // The fit that suits someone's printer rarely changes, so it is remembered in this browser.
 const savedFit = () => { try { const n = +localStorage.getItem('brick-fit'); return n >= 1 && n <= FIT_LEVELS.length ? n : 3; } catch { return 3; } };
 
@@ -107,7 +107,8 @@ export function createBrickset({ viewport, el, targets, payload, nameOf, signatu
   $('brick-studs').oninput = (e) => { state.studs = +e.target.value; $('brick-studs-text').textContent = `${state.studs} studs, about ${cm(state.studs * 8)} cm`; }; $('brick-studs').onchange = render;
   $('brick-scheme').onchange = (e) => { state.scheme = e.target.value; render(); }; $('brick-hollow').onchange = (e) => { state.hollow = e.target.checked; render(); }; $('brick-fit').onchange = (e) => { state.fit = +e.target.value; try { localStorage.setItem('brick-fit', state.fit); } catch { /* private window: just for this visit */ } };
   FIT_NAMES.forEach((name, i) => $('brick-fit').append(el('option', { value: i + 1, textContent: name })));
-  $('brick-fittest').onclick = async () => { const r = await working('Making the fit test…', () => ask('shape', { kind: 'fittest', params: {} })); if (!r) return; download(writeSTL(r.mesh, 'brick fit test'), 'brick-fit-test.stl'); toast('Print it at full size, then try bricks with the same number of dots together.'); };
+  const fitTest = async (from, to) => { const r = await working('Making the fit test…', () => ask('shape', { kind: 'fittest', params: { from, to } })); if (!r) return; download(writeSTL(r.mesh, 'brick fit test'), `brick-fit-test-${from}-to-${to}-dots.stl`); toast('Print it at full size, then try bricks with the same number of dots together.'); };
+  $('brick-fittest').onclick = () => fitTest(1, FIT_LEVELS.length); $('brick-fittest-tight').onclick = () => fitTest(6, FIT_LEVELS.length);
   for (const [k, label] of printer.list) $('brick-printer').append(el('option', { value: k, textContent: label }));
   $('brick-printer').onchange = (e) => { printer.choose(e.target.value); changed(); if (state.view === 'flat') viewport.view('iso'); };
   ['x', 'y', 'z'].forEach((a, i) => { $(`brick-bed-${a}`).onchange = (e) => { const v = parseFloat(e.target.value); if (v >= 50 && v <= 2000) printer.resize(i, v); else toast('Printer sizes must be between 50 and 2000 mm.', true); changed(); if (state.view === 'flat') viewport.view('iso'); }; });
