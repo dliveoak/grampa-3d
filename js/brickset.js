@@ -84,7 +84,7 @@ export function createBrickset({ viewport, el, targets, payload, nameOf, signatu
     const list = targets(); $('brick-source').textContent = list.length ? nameOf(list) : 'Nothing on the mat yet.'; $('brick-build').disabled = !list.length;
     $('brick-studs').value = state.studs; $('brick-studs-text').textContent = `${state.studs} studs, about ${cm(state.studs * 8)} cm`; $('brick-scheme').value = state.scheme; $('brick-hollow').checked = state.hollow; $('brick-fit').value = state.fit;
     $('brick-printer').value = printer.key; ['x', 'y', 'z'].forEach((a, i) => { $(`brick-bed-${a}`).value = printer.bed[i]; }); $('brick-bycolor').checked = state.byColor;
-    $('brick-bar').hidden = !state.set; $('brick-slide').hidden = state.view === 'flat'; document.querySelectorAll('[data-brickview]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.brickview === state.view));
+    $('brick-slide').hidden = state.view === 'flat'; document.querySelectorAll('[data-brickview]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.brickview === state.view));
     const box = $('brick-results'), s = state.set;
     if (!s) { box.replaceChildren(el('section', {}, el('h2', { textContent: 'Your set' }), el('p', { className: 'hint', textContent: 'Press “Build the set” to see it go together, with a parts list and instructions for every layer.' }))); return; }
     $('brick-layer').max = s.nz;

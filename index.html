@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Grampa 3D</title>
-<meta name="description" content="Model in 3D, split big parts into interlocking pieces, turn them into brick sets, and download them for 3D printing.">
+<meta name="description" content="Model in 3D, split big parts into interlocking pieces, turn them into brick sets and 3D puzzles, and download them for 3D printing.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Grampa 3D">
 <meta property="og:description" content="Model in 3D, split big parts into interlocking pieces, and download them for 3D printing. Free, and runs in your browser.">
@@ -26,6 +26,7 @@
     <button role="tab" id="tab-model" aria-controls="left-model" aria-selected="true" data-tab="model">Model</button>
     <button role="tab" id="tab-split" aria-controls="left-split" aria-selected="false" data-tab="split">Split for printing</button>
     <button role="tab" id="tab-bricks" aria-controls="left-bricks" aria-selected="false" data-tab="bricks">Brick set</button>
+    <button role="tab" id="tab-puzzle" aria-controls="left-puzzle" aria-selected="false" data-tab="puzzle">Puzzle</button>
   </nav>
   <div class="tools">
     <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -44,6 +45,8 @@
       <button class="wide" id="browse">Browse models</button></section>
     <section><h2>Brick set</h2><p class="hint">Rebuild your model from LEGO-style bricks, with instructions.</p>
       <button class="wide bricky" id="to-bricks">Turn into a brick set</button></section>
+    <section><h2>3D puzzle</h2><p class="hint">Cut your model into jigsaw pieces to put back together.</p>
+      <button class="wide bricky" id="to-puzzle">Turn into a puzzle</button></section>
     <section><h2>Cut by drawing</h2><p class="hint">See the model flat from any side and draw the part to remove.</p>
       <button class="wide" id="start-cut">Draw a cut</button></section>
     <section><h2>Text and pictures</h2><p class="hint">Put names, numbers and logos on a model, or make signs and key rings.</p>
@@ -206,6 +209,23 @@
     <div class="sticky"><button class="primary wide" id="brick-build">Build the set</button></div>
   </aside>
 
+  <aside class="left" id="left-puzzle" role="tabpanel" aria-labelledby="tab-puzzle" hidden>
+    <section><h2>What to cut up</h2><p id="puzzle-source"></p></section>
+    <section><h2>The puzzle</h2>
+      <label>Pieces <output id="puzzle-pieces-text"></output><input type="range" id="puzzle-pieces" min="4" max="60" step="1"></label>
+      <label>Longest side when finished, mm <input type="number" id="puzzle-size" min="40" max="1000" step="5"></label>
+      <p class="hint" id="puzzle-scale"></p>
+      <label class="check"><input type="checkbox" id="puzzle-fill"> Fill hollow models, so the pieces are chunky</label>
+      <button class="wide" id="puzzle-shuffle">Cut it a different way</button></section>
+    <section><h2>Fit</h2>
+      <label>Gap on each side <output id="puzzle-gap-text"></output><input type="range" id="puzzle-gap" min="0.05" max="0.35" step="0.05"></label>
+      <p class="hint">0.15 mm suits most printers. If two test pieces will not slide together, make it larger.</p></section>
+    <section><h2>Your printer</h2>
+      <label>Printer <select id="puzzle-printer"></select></label>
+      <div class="three"><label>Width<input type="number" id="puzzle-bed-x" min="50" max="2000"></label><label>Depth<input type="number" id="puzzle-bed-y" min="50" max="2000"></label><label>Height<input type="number" id="puzzle-bed-z" min="50" max="2000"></label></div></section>
+    <div class="sticky"><button class="primary wide" id="puzzle-make">Make the puzzle</button></div>
+  </aside>
+
   <div class="view" id="view">
     <canvas id="canvas" tabindex="0" aria-label="3D view. Drag to turn, scroll to zoom, right-drag to pan."></canvas>
     <svg id="cut-layer" class="cut-layer" role="application" aria-label="Drawing area. Drag to draw, scroll to zoom, right-drag to move." hidden></svg>
@@ -222,6 +242,7 @@
       <label class="slide" id="explode-label">Apart <input type="range" id="explode" min="0" max="1" step="0.01" value="0"></label>
     </div>
     <div class="bar top-left" id="brick-bar" hidden><button data-brickview="built" aria-pressed="true">Built</button><button data-brickview="flat" aria-pressed="false">Laid flat</button><button id="brick-play">Watch it build</button><label class="slide" id="brick-slide"><span id="brick-layer-text"></span><input type="range" id="brick-layer" min="1" max="1" step="1" aria-label="Layer"></label></div>
+    <div class="bar top-left" id="puzzle-bar" hidden><button data-puzzleview="built" aria-pressed="true">Together</button><button data-puzzleview="apart" aria-pressed="false">Apart</button><button data-puzzleview="flat" aria-pressed="false">On the printer</button><button id="puzzle-play">Watch it go together</button><label class="slide" id="puzzle-slide"><span id="puzzle-step-text"></span><input type="range" id="puzzle-step" min="1" max="1" step="1" aria-label="Step"></label></div>
     <div class="bar top-right" id="camera-bar" role="group" aria-label="Camera">
       <button data-view="iso">3D</button><button data-view="top">Top</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="fit" title="F">Fit</button>
     </div>
@@ -235,6 +256,7 @@
     <section id="props"></section>
   </aside>
   <aside class="right" id="right-bricks" hidden><div id="brick-results"></div></aside>
+  <aside class="right" id="right-puzzle" hidden><div id="puzzle-results"></div></aside>
   <aside class="right" id="right-split" hidden>
     <div id="results"></div>
   </aside>

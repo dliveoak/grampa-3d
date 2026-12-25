@@ -120,8 +120,8 @@ export class Viewport {
     const sun = this.sun = new THREE.DirectionalLight('#fff6e6', 2.3); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.6;
     s.add(sun, sun.target);
     const fillLight = new THREE.DirectionalLight('#dfeaff', 0.7); fillLight.position.set(-3, 2, 1); s.add(fillLight);
-    this.floor = new THREE.Group(); this.objects = new THREE.Group(); this.result = new THREE.Group(); this.planes = new THREE.Group(); this.brickwork = new THREE.Group();
-    s.add(this.floor, this.objects, this.result, this.planes, this.brickwork);
+    this.floor = new THREE.Group(); this.objects = new THREE.Group(); this.result = new THREE.Group(); this.planes = new THREE.Group(); this.brickwork = new THREE.Group(); this.jig = new THREE.Group(); this.jigPieces = [];
+    s.add(this.floor, this.objects, this.result, this.planes, this.brickwork, this.jig);
 
     const orbit = this.orbit = new OrbitControls(cam, canvas); orbit.maxPolarAngle = Math.PI * 0.94; orbit.addEventListener('change', () => this.draw());
     const giz = this.gizmo = new TransformControls(cam, canvas); s.add(giz.getHelper());
@@ -196,7 +196,7 @@ export class Viewport {
   pick(e) {
     const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
-    const group = this.mode === 'model' ? this.objects : this.result;
+    const group = this.mode === 'model' ? this.objects : this.mode.startsWith('puzzle') ? this.jig : this.result;
     const hit = ray.intersectObjects(group.children, true).find((h) => h.object.isMesh && h.object.visible && h.object.parent.visible);
     if (!hit) return null;
     return hit.object.userData.id ?? null;
@@ -262,6 +262,8 @@ export class Viewport {
   contentBox() {
     const box = new THREE.Box3(), group = this.mode === 'model' ? this.objects : this.result;
     if (this.mode === 'brickplates') { box.expandByObject(this.floor); box.max.z = 12; return box; }
+    if (this.mode === 'puzzle') return box.copy(this.jigBox);
+    if (this.mode === 'puzzleplates') { box.expandByObject(this.floor); box.max.z = 30; return box; }
     if (this.mode === 'bricks' && this.set) { const [x, y, z] = this.set.size; return box.set(new THREE.Vector3(-x / 2, -y / 2, 0), new THREE.Vector3(x / 2, y / 2, z + 2)); }
     for (const m of group.children) if (m.visible) { m.updateMatrixWorld(true); m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
     if (this.mode === 'plates') box.expandByObject(this.floor);
@@ -286,7 +288,7 @@ export class Viewport {
 
   /* ----- modelling ----- */
   showModel(objects, selected, gizmoMode, snap) {
-    this.mode = 'model'; this.result.visible = this.brickwork.visible = false; this.objects.visible = true; this.planes.visible = false;
+    this.mode = 'model'; this.result.visible = this.brickwork.visible = this.jig.visible = false; this.objects.visible = true; this.planes.visible = false;
     const seen = new Set();
     for (const o of objects) {
       seen.add(o.id);
@@ -329,7 +331,7 @@ export class Viewport {
   homeOf(set, b, at) { return at.makeTranslation((b.x + b.w / 2 - set.nx / 2) * 8, (b.y + b.d / 2 - set.ny / 2) * 8, b.z * 9.6); }
   // Every brick laid out on printer beds. plates come from layoutPlates; bed is [x, y, z] in mm.
   showBrickPlates(set, plates, bed) {
-    this.gizmo.detach(); this.mode = 'brickplates'; this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true; this.laidFlat = true;
+    this.gizmo.detach(); this.mode = 'brickplates'; this.jig.visible = this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true; this.laidFlat = true;
     const cols = Math.ceil(Math.sqrt(plates.length)), rows = Math.ceil(plates.length / cols), gap = 25, tint = new THREE.Color(), at = new THREE.Matrix4(), turn = new THREE.Matrix4().makeRotationZ(Math.PI / 2);
     const spots = plates.map((_, i) => [(i % cols - cols / 2) * (bed[0] + gap), (rows / 2 - 1 - Math.floor(i / cols)) * (bed[1] + gap)]), where = new Map();
     plates.forEach((p, i) => p.items.forEach((it) => where.set(it.n, [spots[i][0] + it.x, spots[i][1] + it.y])));
@@ -343,7 +345,7 @@ export class Viewport {
   }
   // Shows the set built up to `layer`; earlier layers fade a little so the newest stands out.
   showBricks(set, layer) {
-    this.gizmo.detach(); this.mode = 'bricks'; this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true;
+    this.gizmo.detach(); this.mode = 'bricks'; this.jig.visible = this.objects.visible = this.result.visible = this.planes.visible = false; this.brickwork.visible = true;
     const tint = new THREE.Color(), pale = new THREE.Color('#dfe6e2'), last = layer >= set.nz;
     if (this.laidFlat) { const at = new THREE.Matrix4(); this.laidFlat = false; for (const m of this.brickwork.children) { m.userData.list.forEach((b, i) => m.setMatrixAt(i, this.homeOf(set, b, at))); m.instanceMatrix.needsUpdate = true; } }
     for (const m of this.brickwork.children) {
@@ -359,6 +361,43 @@ export class Viewport {
     const cam = this.camera, keep = [cam.position.clone(), this.orbit.target.clone(), cam.aspect, cam.near, cam.far], ratio = this.renderer.getPixelRatio();
     this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); cam.aspect = w / h; this.view('iso'); this.renderer.render(this.scene, cam); const url = this.canvas.toDataURL('image/jpeg', 0.82);
     [cam.aspect, cam.near, cam.far] = keep.slice(2); cam.position.copy(keep[0]); this.orbit.target.copy(keep[1]); this.renderer.setPixelRatio(ratio); this.resize(); this.orbit.update(); return url;
+  }
+
+  /* ----- puzzles ----- */
+  setPuzzle(puzzle, colors) {
+    for (const { m } of this.jigPieces) { m.material.dispose(); m.children[0].material.dispose(); }
+    this.jig.clear(); this.jigPieces = []; this.puzzle = puzzle; if (!puzzle) return;
+    for (const p of puzzle.pieces) {
+      const m = this.makeMesh(p.mesh, colors[p.id]); m.matrixAutoUpdate = false; m.userData = { id: p.id, color: colors[p.id] };
+      this.jigPieces.push({ piece: p, m, c: new THREE.Vector3(...[0, 1, 2].map((i) => (p.bounds.min[i] + p.bounds.max[i]) / 2)) }); this.jig.add(m);
+    }
+  }
+  // apart: 0..1 pulls the pieces away from each other. step: how many pieces are in; the last of them is still `lift` mm
+  // from its place. plates: { at, spots } lays the pieces out on printer beds of size `bed` instead.
+  showPuzzle({ apart = 0, step = Infinity, lift = 0, picked = null, plates = null, bed = null }) {
+    const z = this.puzzle, [w, d, h] = z.size, steps = step < z.pieces.length || lift > 0, newest = z.order[Math.min(step, z.order.length) - 1], below = z.below.includes(newest), pale = new THREE.Color('#dfe6e2');
+    this.gizmo.detach(); this.mode = plates ? 'puzzleplates' : 'puzzle'; this.objects.visible = this.result.visible = this.planes.visible = this.brickwork.visible = false; this.jig.visible = true;
+    const room = new THREE.Vector3(w * (0.5 + apart * 0.45), d * (0.5 + apart * 0.45), 0); this.jigBox = new THREE.Box3(new THREE.Vector3(-room.x, -room.y, 0), new THREE.Vector3(room.x, room.y, h * (1 + apart * 0.9) + (steps ? h * 0.2 : 0)));
+    for (const { piece, m, c } of this.jigPieces) {
+      const at = z.order.indexOf(piece.id) + 1, fresh = steps && at === step, on = picked === piece.id; m.visible = !!plates || at <= step;
+      if (plates) { const a = plates.at.get(piece.id), o = plates.spots[a.plate]; m.matrix.copy(poseMatrix(piece.pose, o[0] + a.x, o[1] + a.y)); }
+      // A piece that goes on from below is shown on the mat side, so everything else is held up instead.
+      else m.matrix.makeTranslation(c.x * apart * 0.9, c.y * apart * 0.9, piece.layer / Math.max(1, z.layers) * h * apart * 0.9 + (steps && lift > 0 ? (below ? (fresh ? 0 : lift) : fresh ? lift : 0) : 0));
+      m.material.color.set(m.userData.color); if (steps && !fresh && !plates) m.material.color.lerp(pale, 0.55);
+      m.material.emissive.set(on ? '#5a3c00' : '#000'); m.children[0].material.color.set(on ? '#fff3c4' : '#10211c'); m.children[0].material.opacity = on ? 1 : 0.5; m.matrixWorldNeedsUpdate = true;
+    }
+    const up = (v) => Math.max(200, Math.ceil((v + 80) / 100) * 100); if (plates) this.setFloor(bed[0], bed[1], plates.spots); else this.setFloor(up(w * (1 + apart)), up(d * (1 + apart)));
+    for (const f of this.floor.children) { f.material.transparent = false; f.material.opacity = 1; f.material.depthWrite = true; }
+    this.light(this.contentBox()); this.draw();
+  }
+  // Plate number i seen straight from above, with every piece's number on it. The plates must be on show.
+  platePicture(i, plates, bed, width) {
+    const [x, y] = plates.spots[i], k = width / bed[0], height = Math.round(bed[1] * k), cam = new THREE.OrthographicCamera(-bed[0] / 2, bed[0] / 2, bed[1] / 2, -bed[1] / 2, 1, 3000), ratio = this.renderer.getPixelRatio(), out = document.createElement('canvas'), g = out.getContext('2d');
+    cam.position.set(x + bed[0] / 2, y + bed[1] / 2, 1500); cam.lookAt(x + bed[0] / 2, y + bed[1] / 2, 0); out.width = width; out.height = height;
+    this.renderer.setPixelRatio(1); this.renderer.setSize(width, height, false); this.renderer.render(this.scene, cam); g.drawImage(this.canvas, 0, 0); this.renderer.setPixelRatio(ratio); this.resize();
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '700 17px "Segoe UI", sans-serif';
+    for (const { piece } of this.jigPieces) { const a = plates.at.get(piece.id); if (a.plate !== i) continue; const px = (a.x + piece.pose.size[0] / 2) * k, py = height - (a.y + piece.pose.size[1] / 2) * k; g.fillStyle = '#fff'; g.beginPath(); g.arc(px, py, 13, 0, 7); g.fill(); g.strokeStyle = '#16211e'; g.stroke(); g.fillStyle = '#16211e'; g.fillText(piece.id, px, py + 1); }
+    return out.toDataURL('image/jpeg', 0.85);
   }
 
   /* ----- split results ----- */
@@ -379,7 +418,7 @@ export class Viewport {
 
   // layout: { mode: 'explode'|'plates', explode: 0..1, step, picked, plates }
   showSplit({ mode, explode, step, picked, plates, bed, planes, source }) {
-    this.gizmo.detach(); this.brickwork.visible = false;
+    this.gizmo.detach(); this.brickwork.visible = this.jig.visible = false;
     const hasResult = !!this.data;
     this.mode = hasResult ? (mode === 'plates' ? 'plates' : 'split') : 'model';
     this.objects.visible = !hasResult; this.result.visible = hasResult;

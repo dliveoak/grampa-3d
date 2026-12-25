@@ -19,6 +19,7 @@ Then open http://localhost:8080. There is no build step. It needs internet acces
 - **Model**: box, cylinder, sphere, cone, tube, ring, wedge, drawn outlines (raised or spun), move/turn/resize, join, cut, overlap, wrap, mirror, undo. Work is saved in the browser.
 - **Ready-made models**: a 1961 Ford Falcon body, a touring-car body, fourteen figurines (gnome, astronaut, dinosaur, dragon, unicorn, robot, rocket and more), a castle, a pirate ship, a steam train and a flying saucer. All are original, resizable, and downloadable as STL. To add one, see `js/core/library.js`.
 - **Brick set**: rebuilds the model from LEGO-style bricks, checks that every brick is held by its studs, and makes a parts list, step-by-step instructions and printable bricks. Code is in `js/core/bricks.js`; color schemes are in `js/core/paint.js`.
+- **Puzzle**: cuts any closed model into a 3D jigsaw puzzle, from about 4 to 60 pieces, with print plates and a separate picture-by-picture solution. Code is in `js/core/puzzle.js`; the solution page is in `js/core/solution.js`.
 - **Cut by drawing**: look at the model flat from any side, draw freehand, with corners, or as a slice line, and remove that shape through the whole model or to a set depth. Can mirror the drawing, or keep only what was drawn. Scroll to zoom, right-drag to move, `Enter` to cut, `Esc` to back out. Geometry is in `js/core/carve.js`.
 - **Text and pictures**: type words or open a PNG, JPG or SVG, then click a model to add the shape raised or cut in. It follows curved surfaces, can be nudged and turned, and can go on the opposite side as well. Or make it into a sign, name plate or key ring. Everything is drawn to a canvas and traced (`js/core/trace.js`), then fitted to the surface (`js/core/decal.js`); the controls are in `js/marker.js`.
 - **Screw holes**: one hole of any size (plain, sunk head, nut pocket or heat-set insert), a bearing seat, or a pattern that lines up with goBILDA, REV DUO, REV ION or FRC tube. The preview turns red where a hole has no room, and those are left out. Every size and spacing is in `js/core/screws.js` with the drawing or chart it came from; the drilling is in `js/core/holes.js` and the controls in `js/driller.js`. `js/placer.js` finds the spot on the model, for this and for text.
@@ -67,6 +68,15 @@ Shortcuts: `W` `E` `R` move/turn/resize, `F` fit view, `Ctrl+Z` / `Ctrl+Y`, `Ctr
 **Print plates** lay every brick flat, studs up, on your printer's bed: one STL if they all fit, otherwise a ZIP with one numbered STL per plate. By default no plate mixes colors.
 
 Printed bricks use the standard 8 mm pitch, 9.6 mm height and 4.8 mm studs. LEGO® is a trademark of the LEGO Group, which does not sponsor or endorse this project.
+
+## How puzzles work (`js/core/puzzle.js`)
+
+1. A copy of the model is resized. A hollow shell such as a car body is filled, so the pieces are chunky; its outside does not change.
+2. It is sliced into flat layers, and each layer is cut into jigsaw pieces with knobs. Seams are placed so they miss the ones in the layer below.
+3. Crumbs left by the cuts are joined to a neighbour. Pegs in four shapes link each layer to the next.
+4. Every cut is level or straight up and down, so each piece goes in by moving straight down (or straight up, for a part that hangs free, such as a hand). The order comes from which piece lies above which. If no order works, or two pieces overlap, it is cut again a different way.
+
+A thin part may have no room for a knob or peg. The site says how many pieces that affects; a dab of glue holds them. Pieces with overhangs still need supports. The gap between pieces (0.15 mm on each side at first) has not been test-printed yet, so try two pieces before printing them all.
 
 ## What comes next
 

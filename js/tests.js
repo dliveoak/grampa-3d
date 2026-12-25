@@ -14,6 +14,7 @@ import { applyDecal, signOf } from './core/decal.js';
 import { drill, screwHole, insertDepth } from './core/holes.js';
 import { SCREWS, BEARINGS, PATTERNS, MOTORS, screwFor, lengthName } from './core/screws.js';
 import { buildMount, mountNote } from './core/motors.js';
+import { makePuzzle, fillHollow } from './core/puzzle.js';
 import { crc32 } from './core/zip.js';
 
 // Each case is independent, so the page hands them out to several background workers at once.
@@ -446,6 +447,38 @@ function checkSet(name, set) {
   check(`${name}: parts list adds up`, set.parts.reduce((n, p) => n + p.count, 0) === set.bricks.length);
 }
 const plainSet = (solid, options, color = '#c8281e') => { const m = toMesh(solid); return brickify([{ positions: m.positions, tris: m.tris, colorAt: () => color }], options); };
+// Takes a finished puzzle apart for real, rather than trusting what the cutter says about it.
+function checkPuzzle(name, solid, options = {}, { count = [0.6, 1.5], loose = 0.15 } = {}) {
+  const t0 = performance.now(), r = makePuzzle(wasm, solid, options), ms = Math.round(performance.now() - t0), want = r.options.pieces, n = r.pieces.length;
+  say(`\n${name}: ${n} pieces of ${want} asked, ${r.layers} layers, ${r.notes.knobs} knobs, ${r.notes.pegs} pegs, ${r.notes.loose} loose, ${ms} ms`);
+  const solids = new Map(r.pieces.map((p) => [p.id, toSolid(wasm, p.mesh)])), list = [...solids.values()], vol = list.map((s) => s.volume());
+  check(`${name}: about as many pieces as asked`, n >= want * count[0] && n <= want * count[1], `${n} of ${want}`);
+  check(`${name}: every piece is one closed solid`, list.every((s) => s.volume() > 0 && bodies(wasm, s).length === 1), list.map((s) => bodies(wasm, s).length).filter((x) => x !== 1).join());
+  check(`${name}: no crumbs`, Math.min(...vol) > r.volume / want * 0.1, `smallest ${Math.min(...vol).toFixed(0)}, average ${(r.volume / n).toFixed(0)} mm³`);
+  let clash = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) clash = Math.max(clash, wasm.scope(() => list[i].intersect(list[j]).volume())); check(`${name}: no two pieces overlap`, clash < 0.05, `${clash.toFixed(4)} mm³`);
+  // Put it together in the given order; each piece must come straight down past everything already there.
+  let stuck = ''; check(`${name}: the order uses each piece once`, new Set(r.order).size === n && r.order.every((id) => solids.has(id)));
+  r.order.forEach((id, k) => { for (const up of [0.4, 1.5, 4, 9, 20, 45, 90]) wasm.scope(() => { const s = solids.get(id).translate(0, 0, r.below.includes(id) ? -up : up), sb = s.boundingBox(); for (const q of r.order.slice(0, k)) { const p = r.pieces.find((x) => x.id === q).bounds; if ([0, 1, 2].every((a) => sb.min[a] < p.max[a] && p.min[a] < sb.max[a]) && s.intersect(solids.get(q)).volume() > 0.05) stuck ||= `piece ${id} on ${q} at ${up} mm`; } }); });
+  check(`${name}: every piece goes straight into place`, !stuck, stuck || (r.below.length ? `${r.below.length} from below` : ''));
+  const b = solid.boundingBox(), k = r.scale; let ref = solid.translate(-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]).scale(k); if (r.options.fill) ref = fillHollow(wasm, ref).solid;
+  const whole = wasm.Manifold.union(list), added = whole.subtract(ref).volume(), missing = ref.subtract(whole).volume(); check(`${name}: together they make the model`, added < 0.1 + r.volume * 2e-5 && missing < r.volume * 0.09, `missing ${(missing / r.volume * 100).toFixed(1)}%, added ${added.toFixed(2)} mm³`);
+  check(`${name}: nearly every piece is held`, r.notes.loose <= Math.max(1, n * loose), `${r.notes.loose} of ${n}`);
+  return { r, solids };
+}
+for (const [kind, m] of WHOLE) run(`puzzle ${kind}`, () => { const { r } = checkPuzzle(m.label, m.build(wasm, defaultsOf(m))); check('finished in good time and lost nothing that shows', r.notes.lost < 60, `${r.notes.lost.toFixed(1)} mm³`); });
+run('puzzle: plain shapes and settings', () => {
+  const box = wasm.Manifold.cube([100, 60, 60]);
+  checkPuzzle('Box', box); checkPuzzle('Box in 2', box, { pieces: 2 }, { count: [1, 1] }); checkPuzzle('Box in 36, loose fit', box, { pieces: 36, gap: 0.3 });
+  checkPuzzle('Flat plate', wasm.Manifold.cube([200, 150, 4]), { pieces: 24 }); checkPuzzle('Small ball', wasm.Manifold.sphere(50, 96), { size: 80, pieces: 12 });
+  const a = makePuzzle(wasm, box), b = makePuzzle(wasm, box), c = makePuzzle(wasm, box, { seed: 2 }), key = (r) => r.pieces.map((p) => p.volume.toFixed(2)).join(); check('the same settings give the same puzzle', key(a) === key(b)); check('shuffling gives another one', key(a) !== key(c));
+  check('scaled to the size asked for', Math.abs(Math.max(...a.size) - 140) < 0.01);
+  // The gap: two boxes' worth of knob, measured across a seam.
+  for (const gap of [0.1, 0.25]) { const r = makePuzzle(wasm, box, { pieces: 2, gap }), [p, q] = r.pieces.map((x) => toSolid(wasm, x.mesh)); check(`a ${gap} mm gap is left on each side`, Math.abs(p.minGap(q, 3) - gap * 2) < 0.02, p.minGap(q, 3).toFixed(3)); }
+  const shell = box.subtract(wasm.Manifold.cube([94, 54, 57]).translate(3, 3, 0)), full = fillHollow(wasm, shell); check('an open box is filled', full.filled && full.solid.volume() / box.volume() > 0.97 && full.solid.volume() < box.volume() + 1, (full.solid.volume() / box.volume()).toFixed(3)); check('and still looks the same outside', full.solid.subtract(box).volume() < 0.5);
+  const sealed = box.subtract(wasm.Manifold.cube([80, 40, 40]).translate(10, 10, 10)); check('a sealed hollow is filled', Math.abs(fillHollow(wasm, sealed).solid.volume() - box.volume()) < 1); check('a solid box is left alone', !fillHollow(wasm, box).filled);
+  for (const [name, bad] of [['too small', { size: 10 }], ['one piece', { pieces: 1 }], ['huge gap', { gap: 2 }]]) { let said = ''; try { makePuzzle(wasm, box, bad); } catch (e) { said = e.message; } check(`refuses ${name}`, said.includes('between'), said); }
+});
+for (const kind of ['robot', 'ship', 'castle', 'gnome', 'rcbody']) run(`puzzle ${kind} in 36`, () => { const m = MODELS[kind]; checkPuzzle(`${m.label} in 36`, m.build(wasm, defaultsOf(m)), { pieces: 36, seed: 3 }, { loose: 0.3 }); });
 run('bricks: every model', () => { for (const [kind, m] of WHOLE) {
   const p = defaultsOf(m), mesh = toMesh(m.build(wasm, p)), set = brickify([{ positions: mesh.positions, tris: mesh.tris, colorAt: m.paint(p) }], { studs: 28 }); kernel.cleanup();
   checkSet(m.label, set); if (kind !== 'dinosaur') check(`${m.label}: has its colors`, set.colors.length >= 3 && set.colors.every((c) => /^#[0-9a-f]{6}$/.test(c)), `${set.colors.length}`);

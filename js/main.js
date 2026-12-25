@@ -12,6 +12,7 @@ import { createDriller } from './driller.js';
 import { SCREWS, lengthName } from './core/screws.js';
 import { widestHead } from './core/bolts.js';
 import { createBrickset } from './brickset.js';
+import { createPuzzler } from './puzzler.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -80,6 +81,7 @@ const viewport = new Viewport($('canvas'), {
   onPick: (id, add, e) => {
     if (tab === 'model' && placing()) return placing().click(e);
     if (tab === 'split') { if (split.result) { split.picked = split.picked === id ? null : id; render(); document.querySelector('.piece.on')?.scrollIntoView({ block: 'nearest' }); } return; }
+    if (tab === 'puzzle') puzzler.pick(id);
     if (tab === 'model') select(id, add);
   },
   onTransform: (id, t) => update(id, t),
@@ -254,8 +256,9 @@ const driller = createDriller({
 $('start-hole').onclick = () => { closeTools(); driller.start(); };
 $('to-bricks').onclick = () => { setTab('bricks'); brickset.build(); };
 
-/* ---------- brick sets ---------- */
-const brickset = createBrickset({
+/* ---------- brick sets and puzzles ---------- */
+const TABS = ['model', 'split', 'bricks', 'puzzle'];
+const workshop = {
   // The same printer as on the Split tab, so it only has to be chosen once.
   printer: {
     list: Object.entries(PRINTERS).map(([k, [label]]) => [k, label]), get key() { return split.printer; }, get bed() { return split.bed; },
@@ -269,7 +272,9 @@ const brickset = createBrickset({
     const o = makeObject(uniqueName(name), mesh, { kind: 'solid', color });
     commit({ objects: [...doc.objects.map((x) => ({ ...x, visible: false })), o], selected: [o.id] }); setTab('model'); viewport.view('iso'); toast('Added as one solid. Other objects are hidden.');
   },
-});
+};
+const brickset = createBrickset(workshop), puzzler = createPuzzler({ ...workshop, COLORS });
+$('to-puzzle').onclick = () => { setTab('puzzle'); puzzler.build(); };
 
 /* ---------- files out ---------- */
 function download(data, name, type = 'model/stl') {
@@ -359,6 +364,7 @@ function plates() {
 /* ---------- rendering ---------- */
 function showView() {
   if (tab === 'bricks') { if (brickset.set) brickset.show(); else viewport.showModel(doc.objects, [], gizmo, false); return; }
+  if (tab === 'puzzle') { if (puzzler.puzzle) puzzler.show(); else viewport.showModel(doc.objects, [], gizmo, false); return; }
   if (tab === 'model' && cutter.active) { viewport.showModel(doc.objects, [], gizmo, false); cutter.refresh(); }
   else if (tab === 'model' && placing()) { viewport.showModel(doc.objects, [], gizmo, false); placing().refresh(); }
   else if (tab === 'model') viewport.showModel(doc.objects, doc.selected, gizmo, $('snap').checked);
@@ -369,7 +375,7 @@ function showView() {
 }
 function render() {
   document.body.dataset.tab = tab;
-  for (const t of ['model', 'split', 'bricks']) { $(`tab-${t}`).setAttribute('aria-selected', tab === t); $(`left-${t}`).hidden = $(`right-${t}`).hidden = tab !== t; }
+  for (const t of TABS) { $(`tab-${t}`).setAttribute('aria-selected', tab === t); $(`left-${t}`).hidden = $(`right-${t}`).hidden = tab !== t; }
   const cutting = tab === 'model' && cutter.active;
   const marking = tab === 'model' && !!placing(); $('left-mark').hidden = !marking || !marker.active; $('left-hole').hidden = !marking || !driller.active;
   if (cutting || marking) $('left-model').hidden = true;
@@ -378,14 +384,15 @@ function render() {
   $('gizmo-bar').hidden = tab !== 'model' || cutting || marking; $('split-bar').hidden = tab !== 'split' || !split.result; $('empty').hidden = doc.objects.length > 0;
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
   const list = chosen(), n = list.length;
-  $('save').textContent = tab === 'bricks' && brickset.set ? 'Download the set' : tab === 'split' && split.result ? 'Download all pieces' : n && tab === 'model' ? 'Download selected' : 'Download STL'; $('save').disabled = !doc.objects.length;
+  $('save').textContent = tab === 'puzzle' && puzzler.puzzle ? 'Download the puzzle' : tab === 'bricks' && brickset.set ? 'Download the set' : tab === 'split' && split.result ? 'Download all pieces' : n && tab === 'model' ? 'Download selected' : 'Download STL'; $('save').disabled = !doc.objects.length;
   const closed = list.every((o) => o.watertight);
   $('combine-hint').textContent = n < 2 ? 'Click one shape, then Shift-click others.' : `${n} selected. First: ${list[0].name}.`;
   document.querySelectorAll('[data-op]').forEach((b) => { b.disabled = n < 2 || !closed; });
   for (const id of ['duplicate', 'remove', 'mirror-x', 'mirror-y', 'centre', 'drop']) $(id).disabled = !n;
   $('separate').disabled = n !== 1 || !closed;
   document.querySelectorAll('[data-gizmo]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.gizmo === gizmo));
-  if (tab === 'model') { renderObjects(); renderProps(list); $('brick-bar').hidden = true; } else if (tab === 'bricks') brickset.render(); else { $('brick-bar').hidden = true; renderSplitPanel(); renderResults(); }
+  $('brick-bar').hidden = tab !== 'bricks' || !brickset.set; $('puzzle-bar').hidden = tab !== 'puzzle' || !puzzler.puzzle;
+  if (tab === 'model') { renderObjects(); renderProps(list); } else if (tab === 'bricks') brickset.render(); else if (tab === 'puzzle') puzzler.render(); else { renderSplitPanel(); renderResults(); }
   showView();
 }
 function renderObjects() {
@@ -493,10 +500,10 @@ for (const id of ['duplicate', 'remove', 'centre', 'drop', 'separate']) $(id).on
 $('mirror-x').onclick = () => actions.mirror(0); $('mirror-y').onclick = () => actions.mirror(1);
 $('undo').onclick = () => undo(past, future); $('redo').onclick = () => undo(future, past);
 $('open').onclick = () => $('file').click(); $('file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; setTab('model'); openFiles(f); };
-$('save').onclick = () => (tab === 'bricks' && brickset.set ? brickset.everything() : tab === 'split' && split.result ? downloadZip() : downloadModel());
-function setTab(t) { if (tab === t) return; closeTools(); brickset.stop(); tab = t; split.step = null; render(); viewport.view('fit'); }
+$('save').onclick = () => (tab === 'puzzle' && puzzler.puzzle ? puzzler.everything() : tab === 'bricks' && brickset.set ? brickset.everything() : tab === 'split' && split.result ? downloadZip() : downloadModel());
+function setTab(t) { if (tab === t) return; closeTools(); brickset.stop(); puzzler.stop(); tab = t; split.step = null; render(); viewport.view('fit'); }
 document.querySelectorAll('nav [data-tab]').forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
-document.querySelector('nav').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const t = ['model', 'split', 'bricks']; setTab(t[(t.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : 2)) % 3]); $(`tab-${tab}`).focus(); } });
+document.querySelector('nav').addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { setTab(TABS[(TABS.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]); $(`tab-${tab}`).focus(); } });
 document.querySelectorAll('[data-gizmo]').forEach((b) => { b.onclick = () => { gizmo = b.dataset.gizmo; render(); }; });
 $('snap').onchange = showView;
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => viewport.view(b.dataset.view); });

@@ -7,6 +7,7 @@ import { splitModel, bodies } from './core/splitter.js';
 import { carve } from './core/carve.js';
 import { applyDecal, signOf } from './core/decal.js';
 import { drill } from './core/holes.js';
+import { makePuzzle } from './core/puzzle.js';
 import { brickify, brickPart, brickSolid } from './core/bricks.js';
 
 const ready = loadKernel();
@@ -65,6 +66,10 @@ const jobs = {
   },
   brickParts: ({ wasm }, { sizes, fit }) => Object.fromEntries(sizes.map((s) => [s, toMesh(brickPart(wasm, s, fit))])),
   brickSolid: ({ wasm }, { set }) => ({ mesh: toMesh(brickSolid(wasm, set)) }),
+  puzzle: ({ wasm }, { items, options }, progress) => {
+    const solids = items.map((i) => toSolid(wasm, i.mesh, i.matrix));
+    return makePuzzle(wasm, solids.length > 1 ? wasm.Manifold.union(solids) : solids[0], options, (text) => progress({ text }));
+  },
   separate: ({ wasm }, { item }) => bodies(wasm, toSolid(wasm, item.mesh, item.matrix)).map((s) => ({ mesh: toMesh(s), volume: s.volume() })),
   split: ({ wasm }, { items, options }, progress) => {
     const solids = items.map((i) => toSolid(wasm, i.mesh, i.matrix));

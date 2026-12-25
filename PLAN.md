@@ -13,7 +13,7 @@ Features to add to Grampa 3D, in the order to build them. Each phase ends with s
 | 5 | Pocketing, size check, weight and cost | M |
 | 6 | Magnets, hollowing out and lids | M |
 | 7 | Lithophanes, cookie cutters and stamps | M |
-| 8 | Jigsaw puzzles, moving joints and mashups | L |
+| 8 | Jigsaw puzzles (**built**), moving joints and mashups | L |
 | 9 | Low-poly and Voronoi styles | M |
 | 10 | Marble run | M |
 | 11 | Share links | S to L |
@@ -73,7 +73,7 @@ Put words, team numbers, logos and drawings on any model, or print them on their
 
 ## 8. Jigsaw puzzles, moving joints and mashups
 
-- **Jigsaw:** cut a model into interlocking pieces on purpose, with a slider for how many. Uses the dovetail cutter with many more cuts.
+- **Jigsaw (built):** the Puzzle tab cuts a model into interlocking pieces, with a slider for how many. Still to do: a test print to confirm the gap.
 - **Moving joints:** click a neck, shoulder or hip to add a ball joint or hinge that prints in place. Uses the limb finder from the splitter, and needs its own fit test for the gap.
 - **Mashups:** cut two models, put the parts together, and get a joint that fits both. Uses the splitter's pins and the click tool.
 
