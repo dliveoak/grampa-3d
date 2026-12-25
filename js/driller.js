@@ -10,7 +10,7 @@ export function createDriller({ viewport, el, toast, changed, objects, chosen, b
   const state = { kind: 'kit', size: 'M4', style: 'plain', width: 6, pattern: 'goGrid', cols: PATTERNS.goGrid.cols, rows: PATTERNS.goGrid.rows, go: 'wall', deep: 10, room: 0.2, holes: [], shape: null, fits: null, note: '' };
   const group = (label, items) => el('optgroup', { label }, ...items.map(([value, textContent]) => el('option', { value, textContent })));
   $('hole-size').append(group('Screws', Object.entries(SCREWS).map(([k, s]) => [k, s.label])), group('Bearings', Object.entries(BEARINGS).map(([k, b]) => [k, b.label])), group('Anything else', [['other', 'Another size']]));
-  for (const g of ['FTC', 'FRC']) $('hole-pattern').append(group(g, Object.entries(PATTERNS).filter(([, p]) => p.group === g).map(([k, p]) => [k, p.label])));
+  for (const g of ['FTC', 'FRC', 'Motors']) $('hole-pattern').append(group(g, Object.entries(PATTERNS).filter(([, p]) => p.group === g).map(([k, p]) => [k, p.label])));
 
   const placer = createPlacer({ viewport, toast, objects, chosen, boxOf, measured: true, need: 'Choose a hole first.', changed: () => { state.fits = null; sync(); }, shape: () => state.shape });
   const depth = () => (state.go === 'depth' ? state.deep : state.go);
@@ -57,7 +57,7 @@ export function createDriller({ viewport, el, toast, changed, objects, chosen, b
     document.querySelectorAll('[data-hole]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.hole === state.kind));
     $('hole-one-row').hidden = kit; $('hole-kit-row').hidden = !kit; $('hole-style-row').hidden = !screw; $('hole-width-row').hidden = kit || state.size !== 'other'; $('hole-deep-row').hidden = state.go !== 'depth';
     $('hole-style-hint').hidden = !screw || !STYLE_HINTS[state.style]; $('hole-style-hint').textContent = STYLE_HINTS[state.style];
-    $('hole-cols-label').textContent = p.count[0]; $('hole-rows-label').textContent = p.count[1]; $('hole-rows-row').hidden = !!p.single;
+    $('hole-cols-label').textContent = p.count[0]; $('hole-rows-label').textContent = p.count[1]; $('hole-rows-row').hidden = !!p.single; $('hole-count').hidden = !!p.fixed; $('hole-kit-note').hidden = !p.note; $('hole-kit-note').textContent = p.note ?? '';
     for (const k of ['size', 'style', 'width', 'pattern', 'cols', 'rows', 'go', 'deep', 'room']) if (document.activeElement !== $(`hole-${k}`)) $(`hole-${k}`).value = state[k];
     $('hole-room').disabled = !!screw && state.style === 'insert';
     if (placer.spot) for (const k of ['dx', 'dy', 'turn']) if (document.activeElement !== $(`hole-${k}`)) $(`hole-${k}`).value = placer.spot[k];

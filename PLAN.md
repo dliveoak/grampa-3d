@@ -9,7 +9,7 @@ Features to add to Grampa 3D, in the order to build them. Each phase ends with s
 | 1 | Text and pictures (**built**) | L |
 | 2 | Robot kit hole patterns and more screw sizes (**built**) | L |
 | 3 | Fit tests for holes, shafts and nuts | S |
-| 4 | Parts generator and motor mounts | L |
+| 4 | Parts generator and motor mounts (**NEO and Kraken mounts built**) | L |
 | 5 | Pocketing, size check, weight and cost | M |
 | 6 | Magnets, hollowing out and lids | M |
 | 7 | Lithophanes, cookie cutters and stamps | M |
@@ -49,7 +49,7 @@ Put words, team numbers, logos and drawings on any model, or print them on their
 ## 4. Parts generator and motor mounts
 
 - **Parts:** spacers, hex-shaft hubs, gears, belt pulleys and chain sprockets, in that order. Each is a normal ready-made model with settings on the right.
-- **Mounts:** a bracket for a chosen motor, servo, camera or sensor, using the hole patterns from phase 2. Start with the few parts the team really uses.
+- **Mounts:** NEO and Kraken motor mounts are **built**. Still to do: FTC motors, servos, cameras and sensors, using the hole patterns from phase 2. Start with the few parts the team really uses.
 - **Checks:** two gears turned through a full tooth must touch but never overlap; pulleys and sprockets are compared with the published tooth shape.
 - **Caution to show in the app:** printed gears and hubs are for light loads and trying things out.
 

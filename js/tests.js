@@ -12,7 +12,8 @@ import { buildFigure, FIGURES } from './core/figurines.js';
 import { inkOf, bestLevel, traceInk, toSize } from './core/trace.js';
 import { applyDecal, signOf } from './core/decal.js';
 import { drill, screwHole, insertDepth } from './core/holes.js';
-import { SCREWS, BEARINGS, PATTERNS, lengthName } from './core/screws.js';
+import { SCREWS, BEARINGS, PATTERNS, MOTORS, screwFor, lengthName } from './core/screws.js';
+import { buildMount, mountNote } from './core/motors.js';
 import { crc32 } from './core/zip.js';
 
 // Each case is independent, so the page hands them out to several background workers at once.
@@ -105,8 +106,8 @@ for (const t of [3, 4, 6, 10, 60]) run(`flat pegs ${t}`, () => { const r = check
 run('flat pins', () => { const r = checkSplit('Flat 4 mm plate, loose pins', wasm.Manifold.cube([300, 120, 4], true), { bed: [180, 180, 180], joint: 'dowel' }); check('pins are flat', r.pins.every((p) => p.width > p.dia * 2)); });
 run('flat box', () => { const r = checkSplit('Hollow box with 4 mm walls, pegs', wasm.Manifold.cube([300, 120, 80], true).subtract(wasm.Manifold.cube([292, 112, 72], true)), { bed: [180, 180, 180], joint: 'peg' }); check('tongues on all four walls', r.steps[0].flat >= 6); });
 run('flat rc', () => { const r = checkSplit('RC body, pegs', buildRCBody(wasm), { bed: [180, 180, 180], joint: 'peg' }); check('every seam has at least two pegs', r.steps.every((s) => s.type === 'peg' && s.count >= 2)); });
-// Test prints are sets of loose parts, not models to split.
-const WHOLE = Object.entries(MODELS).filter(([, m]) => !m.parts);
+// Test prints are sets of loose parts, not models to split. Motor mounts are single small parts with their own tests.
+const WHOLE = Object.entries(MODELS).filter(([k, m]) => !m.parts && !k.startsWith('mount-'));
 for (const [kind, m] of WHOLE) run(`model ${kind}`, () => {
   const p = Object.fromEntries(Object.entries(m.params).map(([k, d]) => [k, d[1]])), s = m.build(wasm, p), b = s.boundingBox();
   check(`${m.label} is one solid standing on the mat`, bodies(wasm, s).length === 1 && near(b.min[2], 0, 0.01));
@@ -310,6 +311,37 @@ run('holes: robot kits', () => {
   const again = drill(wasm, small.solid, { spot: onTop(2, 4), holes: PATTERNS.goGrid.holes(3, 1), test: true }); check('and so are holes that run into earlier ones', again.fits.every((f) => !f) && !again.solid);
   const t0 = performance.now(), big = drill(wasm, Manifold.cube([520, 360, 4], true), { spot: onTop(2), holes: PATTERNS.goGrid.holes(60, 40) }); check('2400 holes at once', big.notes.cut === 2400, `${Math.round(performance.now() - t0)} ms`);
   let no = 0; for (const how of [{ holes: [] }, { holes: [{ x: 0, y: 0, d: 0 }] }, { holes: [{ x: 0, y: 0, d: 4 }], depth: 0 }, { holes: [{ x: 500, y: 0, d: 4 }] }]) try { drill(wasm, plate, { spot: onTop(6), ...how }); } catch { no++; } check('bad sizes and places are refused', no === 4);
+});
+// The makers' published numbers, typed in again: screw circle, hole angles, most screw depth, boss, body and furthest bump.
+const PUBLISHED = {
+  neo: [50.8, [0, 45, 90, 135, 180, 225, 270], 5.5, 19.05, 3.5, 60, 60, 4.98], neo2: [50.8, [0, 45, 135, 180, 225, 315], 9.5, 19.05, 3.5, 60, 60, 4.98], vortex: [50.8, [0, 45, 135, 180, 225, 315], 6.35, 19.05, 0, 60, 60, 4.98],
+  neo550: [25, [0, 90, 180, 270], 4.75, 13, 4.5, 35, 35, 3.2], x60: [50.8, [0, 30, 60, 90, 120, 150, 180, 210, 240, 300, 330], 6.35, 19.05, 4.7625, 60, 63.5, 4.98], x44: [34.925, [0, 30, 60, 90, 120, 150, 180, 210, 240, 300, 330], 6.35, 19.05, 4.7625, 44, 47.4, 4.98],
+};
+for (const [id, [circle, angles, deep, boss, high, body, bump, hole]] of Object.entries(PUBLISHED)) run(`holes: ${id} motor mount`, () => {
+  const { Manifold } = wasm, m = MOTORS[id], def = MODELS[`mount-${id}`], p0 = defaultsOf(def), rod = (d, h, x = 0, y = 0, z = 0) => Manifold.cylinder(h, d / 2, d / 2, 64).translate(x, y, z), reach = bump - body / 2;
+  const spots = angles.map((a) => [circle / 2 * Math.cos(a * Math.PI / 180), circle / 2 * Math.sin(a * Math.PI / 180)]);
+  // The motor as published, face down on z = 0 with its boss and shaft pointing up. The bump is allowed at any angle.
+  const round = wasm.CrossSection.circle(body / 2, 96), wide = body * 0.27, housing = bump > body ? wasm.CrossSection.hull([round, wasm.CrossSection.square([1, wide]).translate(reach - 1, -wide / 2)]) : round;
+  const motor = (turn) => Manifold.union([housing.rotate(turn).extrude(60).translate(0, 0, -60), ...(high ? [rod(boss, high)] : []), rod(8, 30)]);
+  for (const [name, p] of [['with a foot', p0], ['flat', { ...p0, foot: false }], ['thin', { ...p0, thick: 4 }], ['tall and thick', { ...p0, thick: 12, height: 90 }]]) {
+    const s = def.build(wasm, p), b = s.boundingBox(), t = p.thick, got = holesIn(s, t / 2);
+    check(`${m.label} ${name}: one solid on the bed`, bodies(wasm, s).length === 1 && near(b.min[2], 0, 1e-4) && b.max.every((v, i) => v - b.min[i] < 180), [0, 1, 2].map((i) => (b.max[i] - b.min[i]).toFixed(0)).join(' × '));
+    const want = [[0, 0, boss], ...spots.map(([x, y]) => [x, y, hole])]; check(`${name}: matches the drawing`, want.every(([x, y, d]) => got.some((g) => Math.hypot(g.x - x, g.y - y) < 0.02 && near(g.d, d + 0.2, 0.05))) && got.length === want.length + (p.foot ? 0 : 4), `${got.length} holes`);
+    // Underneath, then on the foot side, with the bump each way it can point.
+    const under = Array.from({ length: bump > body ? 12 : 1 }, (_, k) => motor(k * 30)), above = under.map((x) => x.rotate([180, 0, 0]).translate(0, 0, t));
+    check(`${name}: the motor sits against either side`, [...under, ...above].every((x) => x.intersect(s).volume() < 1e-3));
+    const heads = SCREWS[m.screw], driver = spots.flatMap(([x, y]) => [rod(heads.thread, t + 2, x, y, -1), rod(heads.head + 0.5, 60, x, y, t)]); check(`${name}: every motor screw and a driver can reach`, driver.every((x) => x.intersect(s).volume() < 1e-3));
+    if (!p.foot) continue;
+    const n10 = SCREWS.no10, base = -p.height, wall = s.rotate([-90, 0, 0]), tube = holesIn(wall, -(base + t / 2)); // look down on the foot
+    const xs = [...new Set(tube.map((h) => h.x.toFixed(2)))].map(Number).sort((a, c) => a - c), ys = [...new Set(tube.map((h) => h.y.toFixed(2)))].map(Number).sort((a, c) => a - c);
+    check(`${name}: foot holes are 1/2 in apart and centred`, xs.length >= 2 && ys.length === 2 && tube.length === xs.length * 2 && [xs, ys].every((l) => l.slice(1).every((v, i) => near(v - l[i], 12.7, 0.02))) && near(xs[0] + xs.at(-1), 0, 0.02) && tube.every((h) => near(h.d, n10.close + 0.2, 0.05)), `${xs.length} × ${ys.length}`);
+    check(`${name}: the foot is ${p.height.toFixed(1)} mm below the shaft`, near(b.min[1], -p.height, 1e-3));
+    const zs = ys.map(Math.abs); check(`${name}: foot screws and a driver can reach`, xs.every((x) => zs.every((z) => Manifold.cylinder(14, n10.head / 2 + 0.25, n10.head / 2 + 0.25, 48).rotate([-90, 0, 0]).translate(x, base + t, z).intersect(s).volume() < 1e-3)));
+  }
+  const fit = screwFor(id, m.thick); check('the suggested screw holds and never bottoms out', fit && fit.into <= deep - 0.25 && fit.into >= m.deep * 0.4, fit && `${SCREWS[m.screw].label} × ${lengthName(m.screw, fit.long)}, ${fit.into.toFixed(1)} of ${deep} mm`);
+  let bad = 0; for (let t = 3; t <= 25; t += 0.25) { const f = screwFor(id, t); if (f && f.into > deep) bad++; } check('at any thickness', bad === 0 && mountNote(id, { thick: m.thick }).includes(lengthName(m.screw, fit.long)));
+  let no = 0; for (const q of [{ thick: 1 }, { height: 12 }, { room: 5 }, { height: 900 }]) try { buildMount(wasm, id, { ...p0, ...q }); } catch { no++; } check('sizes that cannot work are refused', no === 4);
+  const back = importSTL(kernel, writeSTL(toMesh(def.build(wasm, p0)))); check('the STL re-opens watertight', back.watertight && near(back.solid.volume(), def.build(wasm, p0).volume(), 1));
 });
 run('holes: one at a time', () => {
   const { Manifold } = wasm, block = Manifold.cube([40, 40, 20], true).translate(0, 0, 10);

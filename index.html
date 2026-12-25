@@ -48,7 +48,7 @@
       <button class="wide" id="start-cut">Draw a cut</button></section>
     <section><h2>Text and pictures</h2><p class="hint">Put names, numbers and logos on a model, or make signs and key rings.</p>
       <button class="wide" id="start-mark">Add text or a picture</button></section>
-    <section><h2>Screw holes</h2><p class="hint">Drill one hole, or a pattern that lines up with goBILDA, REV and FRC parts.</p>
+    <section><h2>Screw holes</h2><p class="hint">Drill one hole, or a pattern that lines up with goBILDA, REV and FRC parts, or with a NEO or Kraken motor.</p>
       <button class="wide" id="start-hole">Add screw holes</button></section>
     <section><h2>Combine shapes</h2>
       <p class="hint" id="combine-hint"></p>
@@ -127,10 +127,11 @@
 
   <aside class="left" id="left-hole" aria-label="Screw holes" hidden>
     <section><h2>Screw holes</h2>
-      <div class="pair"><button data-hole="kit">Robot kit</button><button data-hole="one">One hole</button></div>
+      <div class="pair"><button data-hole="kit">Kit or motor</button><button data-hole="one">One hole</button></div>
       <div class="stack" id="hole-kit-row">
         <label>Lines up with <select id="hole-pattern"></select></label>
-        <div class="pair"><label><span id="hole-cols-label"></span><input type="number" id="hole-cols" min="1" max="60" step="1"></label><label id="hole-rows-row"><span id="hole-rows-label"></span><input type="number" id="hole-rows" min="1" max="40" step="1"></label></div>
+        <div class="pair" id="hole-count"><label><span id="hole-cols-label"></span><input type="number" id="hole-cols" min="1" max="60" step="1"></label><label id="hole-rows-row"><span id="hole-rows-label"></span><input type="number" id="hole-rows" min="1" max="40" step="1"></label></div>
+        <p class="hint" id="hole-kit-note" hidden></p>
       </div>
       <div class="stack" id="hole-one-row">
         <label>For <select id="hole-size"></select></label>
